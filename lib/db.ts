@@ -25,7 +25,15 @@ function crear(): SupabaseClient {
       "SUPABASE_SECRET_KEY contiene la llave PÚBLICA (anon/publishable). Usa la llave secreta (sb_secret_… o service_role) de Supabase → Project Settings → API Keys."
     );
   }
-  return createClient(url, secreta, { auth: { persistSession: false } });
+  return createClient(url, secreta, {
+    auth: { persistSession: false },
+    // Next.js puede cachear los fetch internos de supabase-js y dejar el panel
+    // mostrando datos viejos (usuarios, cuentas, cron) aunque la BD ya cambió.
+    global: {
+      fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+        fetch(input, { ...init, cache: "no-store" }),
+    },
+  });
 }
 
 export const supabaseAdmin = new Proxy({} as SupabaseClient, {

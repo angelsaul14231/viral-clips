@@ -727,9 +727,29 @@ def apply_connections(force=False, every=120):
 
 
 # ----------------------------------------------------------------------------- Parte 11: siempre activo
+LIVE_ACTIVE = ("downloading", "recording", "transcribing", "analyzing", "clipping")
+
+
+def close_stale_live():
+    """Al arrancar (o al reiniciar el contenedor) ningún directo puede seguir grabando: ese proceso murió con el worker.
+    Cierra las fuentes que quedaron 'Grabando' y sus jobs, y limpia el pedido de parada para que el próximo directo arranque limpio."""
+    rows = (sb.table("sources").select("id,title")
+            .eq("kind", "live").in_("status", list(LIVE_ACTIVE)).execute().data or [])
+    if not rows:
+        return 0
+    ids = [r["id"] for r in rows]
+    for sid in ids:
+        has_clips = sb.table("clips").select("id", count="exact").eq("source_id", sid).execute().count
+        set_source(sid, status="done" if has_clips else "stopped", stop_requested=False, error=None)
+        sb.table("jobs").update({"status": "done", "locked_at": None}).eq("source_id", sid).in_("status", ["queued", "running"]).execute()
+    print(f"Directos cerrados al arrancar: {len(ids)} (el worker se había reiniciado).", flush=True)
+    return len(ids)
+
+
 def recover_on_start():
     """Al arrancar el contenedor: los trabajos de video/clip que quedaron 'running' por un reinicio vuelven a la cola YA (no esperan 3 h).
-    Los directos (record) no se tocan: un directo que se cortó no se puede retomar. Devuelve cuántos devolvió."""
+    Los directos (record) NO se reintentan: se cierran para que la web no los muestre 'Grabando' para siempre. Devuelve cuántos devolvió."""
+    close_stale_live()
     rows = sb.table("jobs").select("id,attempts,source_id,type").eq("status", "running").in_("type", ["download", "clip", "transform", "text_to_video"]).execute().data or []
     n = 0
     for r in rows:
@@ -930,22 +950,36 @@ def autopilot_pages():
     return list(autopilot_config().get("page_ids") or [])
 
 
+def _viral_aprobable(r):
+    """Un clip en 'revisión' puede pasar solo si alcanza el mínimo y no tiene riesgos marcados por la IA."""
+    v = r.get("viral") or {}
+    if not isinstance(v, dict):
+        return False
+    try:
+        score = float(v.get("score") or r.get("viral_score") or 0)
+    except (TypeError, ValueError):
+        return False
+    return score >= config.VIRAL_MIN_SCORE and not (v.get("risks") or [])
+
+
 def clips_ready_for_autopilot(page_ids, limit=10, auto_approve=False):
     """Clips virales listos/aprobados que aún NO tienen post en ninguna de estas páginas.
-    Con auto_approve=True, los 'ready' pasan a 'approved' solos (piloto 100% automático)."""
+    Con auto_approve=True pasan solos los 'ready' y los 'review' con punch y sin riesgos."""
     if not page_ids:
         return []
     try:
         since = (datetime.now(timezone.utc) - timedelta(days=config.QUEUE_CLIP_DAYS)).isoformat()
-        statuses = ["approved"] if (require_approval() and not auto_approve) else ["ready", "approved"]
-        rows = (sb.table("clips").select("id,title,viral,viral_score,viral_status,publish_status,storage_path")
+        statuses = ["approved"] if (require_approval() and not auto_approve) else ["ready", "approved", "review"]
+        rows = (sb.table("clips").select("id,title,viral,viral_score,viral_status,publish_status,storage_path,created_at")
                 .in_("viral_status", statuses).gte("created_at", since).not_.is_("storage_path", "null")
                 .order("created_at", desc=True).limit(60).execute().data or [])
         rows = [r for r in rows if r.get("publish_status") not in ("scheduled", "published")]
+        if auto_approve:
+            rows = [r for r in rows if r.get("viral_status") != "review" or _viral_aprobable(r)]
         if not rows:
             return []
         if auto_approve:
-            pending = [r["id"] for r in rows if r.get("viral_status") == "ready"][:limit]
+            pending = [r["id"] for r in rows if r.get("viral_status") in ("ready", "review")][:limit]
             if pending:
                 sb.table("clips").update({"viral_status": "approved"}).in_("id", pending).execute()
                 for r in rows:
@@ -985,3 +1019,77 @@ def autopilot_pending(page_ids):
     except Exception:  # noqa: BLE001
         pass
     return out
+
+
+# ----------------------------------------------------------------------------- Cola espejada en la web (dos Supabase)
+# La web pinta /autopiloto con su propia BD. El worker le sube su cola firmada con la misma llave R2/Tigris
+# y recibe de vuelta los "Publicar ahora" que la UI haya dejado en la config.
+_apc = {"at": 0.0, "acked": []}
+
+
+def sync_autopilot_queue_to_web(every=30):
+    """Espeja la cola del worker hacia la web. Devuelve cuántos 'Publicar ahora' aplicó."""
+    import hashlib
+    import hmac
+    import json as _json
+    import re as _re
+    import urllib.request as _url
+
+    if time.time() - _apc["at"] < every:
+        return 0
+    if not config.WEB_URL or not config.R2_SECRET_ACCESS_KEY:
+        return 0
+    pages = autopilot_pages()
+    if not pages:
+        return 0
+    _apc["at"] = time.time()
+    try:
+        nets = [f"facebook:{p}" for p in pages]
+        posts = (sb.table("posts").select("id,clip_id,network,status,scheduled_at,error")
+                 .in_("network", nets)
+                 .in_("status", ["queued", "publishing", "error", "published"])
+                 .order("scheduled_at").limit(50).execute().data or [])
+        ids = list({str(p["clip_id"]) for p in posts if p.get("clip_id")})
+        titles = {}
+        if ids:
+            titles = {str(r["id"]): str(r.get("title") or "Clip")
+                      for r in (sb.table("clips").select("id,title").in_("id", ids).execute().data or [])}
+        queue = [{
+            "id": str(p["id"]),
+            "clip_id": str(p.get("clip_id") or ""),
+            "title": titles.get(str(p.get("clip_id")), "Clip sin título")[:160],
+            "page": str(p.get("network") or "").replace("facebook:", ""),
+            "network": str(p.get("network") or ""),
+            "status": str(p.get("status") or "queued"),
+            "scheduled_at": str(p.get("scheduled_at") or now()),
+            "error": str(p["error"])[:300] if p.get("error") else None,
+        } for p in posts]
+        body = _json.dumps({
+            "action": "sync_queue",
+            "queue": queue,
+            "ack_advance": _apc["acked"],
+        }, separators=(",", ":")).encode("utf-8")
+        firma = hmac.new(config.R2_SECRET_ACCESS_KEY.encode(), body, hashlib.sha256).hexdigest()
+        req = _url.Request(
+            f"{config.WEB_URL}/api/autopiloto", data=body, method="POST",
+            headers={"Content-Type": "application/json", "X-Autopiloto": firma},
+        )
+        with _url.urlopen(req, timeout=15) as resp:
+            out = _json.loads(resp.read().decode("utf-8") or "{}")
+        avances = []
+        if out.get("ok") and isinstance(out.get("advance"), list):
+            adelante = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
+            for pid in out["advance"]:
+                pid = str(pid)
+                if not _re.fullmatch(r"[\da-f-]{36}", pid, _re.I):
+                    continue
+                r = (sb.table("posts").update({
+                    "scheduled_at": adelante, "status": "queued", "error": None,
+                }).eq("id", pid).eq("status", "queued").execute())
+                if r.data:
+                    avances.append(pid)
+        _apc["acked"] = [str(x) for x in (out.get("advance") or [])][-20:]
+        return len(avances)
+    except Exception as e:  # noqa: BLE001 (la web puede estar caída: el piloto sigue con su BD)
+        print(f"  Cola en la web: no se pudo sincronizar ({type(e).__name__}: {str(e)[:90]})", flush=True)
+        return 0

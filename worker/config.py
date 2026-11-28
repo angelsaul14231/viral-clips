@@ -400,6 +400,8 @@ QUEUE_MAX_AHEAD_DAYS = int(os.environ.get("QUEUE_MAX_AHEAD_DAYS") or 3)    # no 
 QUEUE_MAX_PENDING = int(os.environ.get("QUEUE_MAX_PENDING") or 20)         # máximo de publicaciones en espera por red
 QUEUE_CLIP_DAYS = int(os.environ.get("QUEUE_CLIP_DAYS") or 3)              # solo clips creados en los últimos N días
 POSTER_SECONDS = int(os.environ.get("POSTER_SECONDS") or 30)               # cada cuánto revisa si hay algo que publicar
+AUTOQUEUE_TICK_SECONDS = int(os.environ.get("AUTOQUEUE_TICK_SECONDS") or 60)  # cada cuánto arma la cola el piloto (antes 2 min)
+AUTOPILOT_FRESH_MIN = int(os.environ.get("AUTOPILOT_FRESH_MIN") or 20)      # clip nuevo = publicar ya, sin esperar la "mejor hora"
 # Instagram Reels (Graph API): cuenta Business/Creator enlazada a tu página. El token de la página sirve.
 IG_USER_ID = os.environ.get("IG_USER_ID", "").strip()
 IG_TOKEN = (os.environ.get("IG_TOKEN") or os.environ.get("FB_PAGE_TOKEN") or "").strip()

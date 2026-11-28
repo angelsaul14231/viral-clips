@@ -14,8 +14,16 @@ export async function POST(req: Request) {
   const { error } = await db.from("sources").update({ stop_requested: true }).eq("id", source_id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  // Si el worker nunca llegó a tomarlo (sigue en cola), se cancela directo.
-  await db.from("sources").update({ status: "stopped" }).eq("id", source_id).eq("status", "queued");
-  await db.from("jobs").update({ status: "done" }).eq("source_id", source_id).eq("status", "queued");
+  // Cerramos el estado en la web al instante, aunque el worker se apague antes de terminar de cerrar:
+  // si no, la pantalla sigue mostrando "Grabando" para siempre tras un reinicio.
+  const { data: src } = await db.from("sources").select("kind,status").eq("id", source_id).maybeSingle();
+  if (src?.kind === "live") {
+    const { data: withClips } = await db.from("clips").select("id").eq("source_id", source_id).limit(1);
+    await db.from("sources").update({
+      status: withClips?.length ? "done" : "stopped",
+      error: null,
+    }).eq("id", source_id).in("status", ["queued", "downloading", "recording", "transcribing", "analyzing", "clipping"]);
+  }
+  await db.from("jobs").update({ status: "done", locked_at: null }).eq("source_id", source_id).in("status", ["queued", "running"]);
   return NextResponse.json({ ok: true });
 }

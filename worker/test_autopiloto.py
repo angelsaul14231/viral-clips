@@ -97,6 +97,9 @@ def fake_urlopen(req, timeout=None):
     check("firma HMAC con la llave R2/Tigris", sent["firma"] == esperada)
     if req.full_url.endswith("/api/autopiloto/publicar"):
         return Resp({"ok": True, "id": "vid_1"})
+    action = sent["body"].get("action") if isinstance(sent["body"], dict) else None
+    if action == "sync_queue":
+        return Resp({"ok": True, "advance": ["11111111-1111-1111-1111-111111111111"]})
     return Resp({"ok": True, "config": {"enabled": True, "page_ids": ["999"], "auto_approve": True, "max_per_run": 3}})
 
 
@@ -150,6 +153,10 @@ class ClipsQ:
         return types.SimpleNamespace(data=[
             {"id": "clip1", "viral_status": "ready", "publish_status": None, "storage_path": "x/y.mp4"},
             {"id": "clip2", "viral_status": "ready", "publish_status": None, "storage_path": "x/z.mp4"},
+            {"id": "clip3", "viral_status": "review", "publish_status": None, "storage_path": "x/a.mp4",
+             "viral": {"score": 78, "risks": []}},
+            {"id": "clip4", "viral_status": "review", "publish_status": None, "storage_path": "x/b.mp4",
+             "viral": {"score": 95, "risks": ["acusación grave"]}},
         ])
 
 
@@ -157,7 +164,19 @@ q = ClipsQ()
 db.sb = q
 db.require_approval = lambda: True
 rows = db.clips_ready_for_autopilot(["123"], 5, auto_approve=True)
-check("aprobación automática en el piloto", q.updated == {"viral_status": "approved"} and len(rows) == 2)
+check("aprobación automática en el piloto", q.updated == {"viral_status": "approved"} and len(rows) == 3)
+check("un review con riesgo se queda para revisión humana", all(r["id"] != "clip4" for r in rows))
+
+
+# ---- clip recién subido: sale ya, con 45 s entre páginas
+from datetime import datetime, timezone
+
+_t0 = datetime(2026, 11, 28, 15, 0, tzinfo=timezone.utc)
+_plan = autoqueue.plan([{"id": "fresco", "viral_score": 80}], {}, ["facebook:111", "facebook:222"], now=_t0, fresh=True)
+check("clip fresco se publica en 1-2 minutos", len(_plan) == 2 and all(
+    0 < (datetime.fromisoformat(p["scheduled_at"]) - _t0).total_seconds() <= 120 for p in _plan))
+check("45 s entre páginas del mismo clip", abs(
+    (datetime.fromisoformat(_plan[1]["scheduled_at"]) - datetime.fromisoformat(_plan[0]["scheduled_at"])).total_seconds()) == 45)
 
 
 # ---- publicación por página: la web recibe el id de página y firma con R2/Tigris
@@ -171,5 +190,54 @@ try:
 except RuntimeError:
     sin_llave = True
 check("sin llave R2 el worker no publica", sin_llave)
+
+
+# ---- cola espejada hacia la web (dos Supabase) y "Publicar ahora" de vuelta al worker
+class SyncQ:
+    def __init__(self):
+        self.name = ""
+        self.updated = None
+        self.filtros = []
+
+    def table(self, name):
+        self.name = name
+        return self
+
+    def update(self, fields):
+        self.updated = fields
+        return self
+
+    def eq(self, col, val):
+        self.filtros.append((col, val))
+        return self
+
+    def __getattr__(self, n):
+        return lambda *a, **k: self
+
+    def execute(self):
+        if self.name == "posts" and self.updated is None:
+            return types.SimpleNamespace(data=[{
+                "id": "11111111-1111-1111-1111-111111111111",
+                "clip_id": "clip-x", "network": "facebook:999", "status": "queued",
+                "scheduled_at": "2030-01-01T00:00:00+00:00", "error": None,
+            }])
+        if self.name == "clips" and self.updated is None:
+            return types.SimpleNamespace(data=[{"id": "clip-x", "title": "Clip de prueba"}])
+        if self.updated is not None:
+            return types.SimpleNamespace(data=[{"id": self.filtros[0][1]}])
+        return types.SimpleNamespace(data=[])
+
+
+config.R2_SECRET_ACCESS_KEY = "secreto-tigris-de-prueba"
+syncq = SyncQ()
+db.sb = syncq
+db._apc["at"] = 0.0
+db._apc["acked"] = []
+adelantados = db.sync_autopilot_queue_to_web()
+check("cola espejada hacia la web", adelantados == 1 and sent["body"]["action"] == "sync_queue"
+      and sent["body"]["queue"][0]["title"] == "Clip de prueba")
+check("Publicar ahora baja al worker", syncq.updated is not None and syncq.updated["status"] == "queued"
+      and syncq.updated["error"] is None and syncq.updated["scheduled_at"] < "2029-01-01")
+check("el worker confirma el avance recibido", db._apc["acked"] == ["11111111-1111-1111-1111-111111111111"])
 
 print(f"AUTOPILOTO OK ({ok} pruebas)")

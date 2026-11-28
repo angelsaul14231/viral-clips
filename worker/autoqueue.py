@@ -28,17 +28,33 @@ def networks_available():
     return [n for n in have if not config.AUTO_NETWORKS or n in config.AUTO_NETWORKS]
 
 
-def plan(clips, taken, networks, now=None, pending=None, max_ahead_days=None, max_pending=None, slots=None):
+def plan(clips, taken, networks, now=None, pending=None, max_ahead_days=None, max_pending=None, slots=None, fresh=False):
     """clips = [{id, viral:{score}}], taken = {red: [fechas ocupadas]}, pending = {red: cuántas en espera},
     slots = {red: ['12:30', ...]} horas aprendidas en Mi página (si falta una red, usa POST_SLOTS).
-    Reparte horas buenas: el clip de más puntaje toma la hora más cercana. Devuelve lista de posts a crear."""
+    Reparte horas buenas: el clip de más puntaje toma la hora más cercana. Devuelve lista de posts a crear.
+    Con fresh=True (clip recién subido/del directo) no espera a la mejor hora: sale en 1 min, con 45 s entre páginas."""
     now = now or datetime.now(timezone.utc)
     ahead = now + timedelta(days=config.QUEUE_MAX_AHEAD_DAYS if max_ahead_days is None else max_ahead_days)
     cap = config.QUEUE_MAX_PENDING if max_pending is None else max_pending
     busy = {n: list(taken.get(n, [])) for n in networks}
     count = {n: int((pending or {}).get(n, 0)) for n in networks}
     out = []
-    for c in sorted(clips, key=lambda c: -float(((c.get("viral") or {}).get("score")) or c.get("viral_score") or 0)):
+    ordenados = sorted(clips, key=lambda c: -float(((c.get("viral") or {}).get("score")) or c.get("viral_score") or 0))
+    if fresh:
+        base = now + timedelta(minutes=1)   # al worker le quedan ~30 s para recogerlo; 1 min da margen sin matar la frescura
+        for c in ordenados:
+            for pagina, n in enumerate(networks):
+                if count[n] >= cap:
+                    continue
+                # 45 s entre páginas del mismo clip (no parecer spam) y 45 s entre clips de una misma página
+                cand = base + timedelta(seconds=45 * pagina)
+                while any(abs(cand - b) < timedelta(seconds=45) for b in busy[n]):
+                    cand += timedelta(seconds=45)
+                busy[n].append(cand)
+                count[n] += 1
+                out.append({"clip_id": c["id"], "network": n, "scheduled_at": cand.isoformat()})
+        return out
+    for c in ordenados:
         for n in networks:
             if count[n] >= cap:
                 continue
@@ -68,7 +84,7 @@ def autopilot_networks(pages):
 
 def tick(db=None):
     global _last
-    if time.time() - _last < 120 or not _enabled(db):
+    if time.time() - _last < config.AUTOQUEUE_TICK_SECONDS or not _enabled(db):
         return 0
     _last = time.time()
     if db is None:
@@ -95,8 +111,31 @@ def tick(db=None):
                 learned = {}
             for n in targets:
                 slots[n] = (learned or {}).get("facebook")
-            rows = plan(clips, db.autopilot_taken(pages), targets, pending=db.autopilot_pending(pages),
-                        slots=slots, max_pending=int(cfg.get("max_per_run") or 5))
+            # Los clips recién subidos (o recién cortados en un directo) salen YA;
+            # los demás esperan las horas aprendidas en Mi página.
+            ahora = datetime.now(timezone.utc)
+            frescos, normales = [], []
+            for c in clips:
+                creado = c.get("created_at")
+                try:
+                    d = datetime.fromisoformat(str(creado).replace("Z", "+00:00")) if creado else None
+                except ValueError:
+                    d = None
+                if d and d.tzinfo is None:
+                    d = d.replace(tzinfo=timezone.utc)
+                if d and 0 <= (ahora - d).total_seconds() <= config.AUTOPILOT_FRESH_MIN * 60:
+                    frescos.append(c)
+                else:
+                    normales.append(c)
+
+            taken = db.autopilot_taken(pages)
+            pending = db.autopilot_pending(pages)
+            cap = max(1, int(cfg.get("max_per_run") or 5))
+            rows = plan(frescos, taken, targets, pending=pending, max_pending=cap, fresh=True) if frescos else []
+            for r in rows:
+                taken.setdefault(r["network"], []).append(r["scheduled_at"])
+                pending[r["network"]] = int(pending.get(r["network"], 0)) + 1
+            rows += plan(normales, taken, targets, slots=slots, pending=pending, max_pending=cap)
             if rows:
                 db.create_posts(rows)
                 done += len(rows)

@@ -169,6 +169,15 @@ check("un directo que se cortó NO se retoma", st["c"] == "running")
 check("el que ya falló varias veces va a error, no en bucle", st["d"] == "error")
 check("lo que ya estaba en cola no se toca", st["e"] == "queued")
 
+# Un directo que quedó 'Grabando' tras reiniciar el worker se cierra, no se reanuda.
+db.set_source = lambda sid, **kw: db.sb.table("sources").update(kw).eq("id", sid).execute()
+live_src = {"id": "s3", "kind": "live", "status": "recording", "stop_requested": True}
+live_jobs = [{"id": "r", "type": "record", "status": "running", "source_id": "s3"}]
+db.sb = FakeSB({"sources": [live_src], "jobs": live_jobs, "clips": []})
+check("el directo colgado se cierra al arrancar", db.close_stale_live() == 1
+      and live_src["status"] == "stopped" and live_src["stop_requested"] is False
+      and live_jobs[0]["status"] == "done")
+
 db.live_active = lambda: False
 db.sb = FakeSB({"posts": [{"status": "queued", "scheduled_at": future}], "clips": []})
 check("sin nada cercano, reiniciar es seguro", db.restart_is_safe() is True)

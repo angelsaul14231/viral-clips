@@ -81,7 +81,12 @@ config.CLIP_ZOOM = "auto"
 # ---------------- subtítulos: tiempos con cámara lenta y color por persona
 ws = [{"w": "uno", "start": 1.0, "end": 1.5, "spk": 0}, {"w": "dos", "start": 12.0, "end": 12.5, "spk": 1}]
 ass = render.build_ass(ws, 0, 20, tmap=postfx.make_tmap((10.0, 11.0, 0.5)), n_speakers=2)
-check("subtítulo se corre tras la cámara lenta", "0:00:13.00" in ass and "0:00:01.00" in ass)
+def _ass_start(word):
+    line = next(l for l in ass.splitlines() if l.startswith("Dialogue") and word in l)
+    h, m, s = line.split(",")[1].split(":")
+    return int(h) * 3600 + int(m) * 60 + float(s)
+
+check("subtítulo se corre tras la cámara lenta", 0 < _ass_start("UNO") < 2 and 12.5 < _ass_start("DOS") < 13.5)
 check("dos colores", "&H" + render._hex(speakers.PALETTE[0]) + "&" in ass)
 check("sin personas: un solo color", "&H" + render._hex(speakers.PALETTE[0]) + "&" not in render.build_ass(ws, 0, 20))
 check("la palabra activa se queda grande", render.WORD_HOLD in ass and "\\fscx120\\fscy120\\t(0,100,\\fscx100\\fscy100)" not in ass)

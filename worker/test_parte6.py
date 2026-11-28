@@ -67,7 +67,7 @@ import re  # noqa: E402
 
 import postfx  # noqa: E402
 
-root = Path(__file__).resolve().parent.parent
+root = Path(os.environ.get("CLIPFORGE_ROOT") or Path(__file__).resolve().parent.parent)   # en Docker se puede pasar la raíz de la web
 
 
 def chunk(order, seed, gain=1.0):

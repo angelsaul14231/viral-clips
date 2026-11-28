@@ -170,6 +170,9 @@ def test_live_flow():
     import live
     importlib.reload(live)
     live.NOT_LIVE_RECHECK = 1
+    # el formato «Transformar» del en vivo ignora el dúo automático y usa vertical limpio
+    assert live.choose_live_layout({"name": "reality"}, "original", None) == ("crop", True)
+    assert live.choose_live_layout({"name": "reality"}, "casa", None) == ("casa", False)
 
     class FakeChat:
         def __init__(self, url): self.s = []

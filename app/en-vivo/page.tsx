@@ -32,6 +32,8 @@ export default function EnVivo() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [ctype, setCtype] = useState("auto");
+  const [tpls, setTpls] = useState<{ id: string; name: string }[]>([]);
+  const [tpl, setTpl] = useState("");
   const [nowMsg, setNowMsg] = useState("");
 
   const load = useCallback(async () => {
@@ -57,6 +59,10 @@ export default function EnVivo() {
     } catch {
       setErr("No se pudo conectar con el servidor");
     }
+  }, []);
+
+  useEffect(() => {
+    fetch("/api/brand/templates", { cache: "no-store" }).then((r) => r.json()).then((j) => setTpls(j.items ?? [])).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -88,6 +94,7 @@ export default function EnVivo() {
           quality: f.get("quality"),
           review_minutes: Number(f.get("review")),
           layout: f.get("layout"),
+          brand_template: tpl || null,
           content_type: ctype,
           game: ctype === "juego" ? String(f.get("game") ?? "").trim() : "",
           max_new: Number(f.get("max_new")),
@@ -162,7 +169,8 @@ export default function EnVivo() {
           <div style={{ marginTop: 14 }}>
             <label>Formato del video</label>
             <select name="layout" defaultValue="crop">
-              <option value="crop">Vertical (recomendado - sigue la cara)</option>
+              <option value="original">Estilo Transformar (voz propia + encuesta, sin caras partidas)</option>
+              <option value="crop">Vertical (sigue la cara)</option>
               <option value="casa">La Casa de Alofoke: cara grande + fondo difuminado</option>
               <option value="split">Dividido: cara grande arriba, juego abajo</option>
               <option value="split_eq">Dividido: equilibrado (mitad y mitad)</option>
@@ -170,6 +178,15 @@ export default function EnVivo() {
               <option value="blur">Fondo difuminado (video completo)</option>
               <option value="duo">Dos personas (una arriba, otra abajo)</option>
             </select>
+            {tpls.length > 0 && (
+              <label style={{ display: "block", marginTop: 8, textTransform: "none", fontSize: 13, color: "var(--muted)" }}>
+                Plantilla de marca
+                <select value={tpl} onChange={(e) => setTpl(e.target.value)} style={{ marginTop: 4, width: "100%" }}>
+                  <option value="">Marca general (la de Ajustes)</option>
+                  {tpls.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                </select>
+              </label>
+            )}
           </div>
 
           <div className="row" style={{ marginTop: 14, gridTemplateColumns: "1fr 1fr" }}>

@@ -6,12 +6,24 @@ import { GRAPH_BASE } from "./graph";
 
 export type Page = { id: string; name: string };
 export type Project = { id: number; nombre: string; paginas: Page[]; error?: string };
+export type QueueItem = {
+  id: string;
+  clip_id: string;
+  title: string;
+  page: string;
+  network: string;
+  status: string;
+  scheduled_at: string;
+  error?: string | null;
+};
 export type AutopilotConfig = {
   enabled: boolean;
   page_ids: string[];
   auto_approve: boolean;
   max_per_run: number;
   updated_at?: string | null;
+  queue?: QueueItem[];
+  advance?: string[];
 };
 
 /**
@@ -47,6 +59,25 @@ export async function leerConfig(): Promise<{ error: string | null; data: Autopi
     return { error: m, data: vacia };
   }
   const d = (data?.data ?? {}) as Record<string, unknown>;
+  const idRe = /^[\da-f-]{36}$/i;
+  const queue: QueueItem[] = (Array.isArray(d.queue) ? d.queue : [])
+    .filter((q: any) => q && idRe.test(String(q.id ?? "")))
+    .slice(-50)
+    .map((q: any) => ({
+      id: String(q.id),
+      clip_id: String(q.clip_id ?? ""),
+      title: String(q.title || "Clip sin título").slice(0, 160),
+      page: String(q.page ?? "").slice(0, 40),
+      network: String(q.network ?? "").slice(0, 80),
+      status: ["queued", "publishing", "error", "published"].includes(String(q.status)) ? String(q.status) : "queued",
+      scheduled_at: String(q.scheduled_at || new Date().toISOString()),
+      error: q.error ? String(q.error).slice(0, 300) : null,
+    }))
+    .sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at));
+  const advance = (Array.isArray(d.advance) ? d.advance : [])
+    .map(String)
+    .filter((x) => idRe.test(x))
+    .slice(-20);
   return {
     error: null,
     data: {
@@ -55,6 +86,8 @@ export async function leerConfig(): Promise<{ error: string | null; data: Autopi
       auto_approve: d.auto_approve === undefined ? true : Boolean(d.auto_approve),
       max_per_run: Math.max(1, Math.min(25, Number(d.max_per_run) || 5)),
       updated_at: data?.updated_at ?? null,
+      queue,
+      advance,
     },
   };
 }

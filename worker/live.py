@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import brand
 import config
@@ -21,9 +22,12 @@ import db
 import hook as hooks
 import detect
 import energy
+import framing
 import voices
+import original
 import profiles
 import snap
+import render as _render
 from analyze import review_window, title_for
 from livechat import LiveChat
 from render import render_clip, sync_words_for_clip
@@ -36,6 +40,103 @@ NOT_LIVE_RE = re.compile(r"not currently live|has ended|is offline|no longer liv
 
 class NotLive(RuntimeError):
     """El link ya no es un directo en vivo (terminó, o nunca lo fue)."""
+
+
+def choose_live_layout(prof, requested, custom_crop=None):
+    """'original' = estilo Transformar: vertical limpio y Modo Original, sin dúo automático."""
+    req = str(requested or "crop")
+    if req == "original":
+        return "crop", True
+    return profiles.layout_for(prof, req, custom_crop), False
+
+
+def render_original_live(win, t, out, work):
+    """Iguala el look de Transformar: 1080x1920 con recuadro central + voz, gancho y encuesta propios."""
+    stem = Path(out).stem
+    norm = Path(work) / f"{stem}_orig_norm.mp4"
+    cfg = brand.load(Path(work), template=(t.get("opts") or {}).get("brand_template"))
+    logo = Path(cfg["path"]) if cfg.get("path") else None
+    has_logo = bool(logo and logo.exists())
+    # win trae todos los trozos que cubre el momento (135 s para un clip de 75 s). Recortar aquí a la
+    # ventana real evita codificar casi el doble; con 4 CPU y la transcripción compitiendo se pasaba de 300 s.
+    ss = max(0.0, float(t["mstart"]) - float(t["base"]))
+    dur = max(1.0, float(t["end"]) - float(t["mstart"]))
+    # Recortar a 9:16 ANTES de escalar: "scale=increase" agrandaba cada cuadro a 3413x1920 para luego
+    # recortar a 1080x1920 (6.5 M px por cuadro). Es el mismo encuadre con ~5x menos píxeles.
+    # Encuadre: sigue a la cara en vez de recortar siempre el centro (las cámaras de la casa cambian de persona).
+    xexpr = "(iw-ow)/2"
+    try:
+        p = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=width,height", "-of", "csv=p=0", str(win)],
+                           capture_output=True, text=True, timeout=30)
+        sw, sh = (int(float(v)) for v in re.findall(r"\d+", p.stdout.strip())[:2])
+        keys = framing.camera_keys(win, ss, dur, sw, sh, 9 / 16)
+        if keys:
+            xexpr = framing.x_expression(keys)
+    except Exception as e:  # noqa: BLE001 (sin caras fiables, recorte central de siempre)
+        print(f"  Encuadre: centro ({type(e).__name__}: {str(e)[:90]})", flush=True)
+    boxes = ("crop=round(min(iw\\,ih*9/16)/2)*2:round(min(ih\\,iw*16/9)/2)*2:"
+             f"x='{xexpr}':y='(ih-oh)/2'")
+    vf = f"{boxes},scale={original.W}:{original.H}:flags=lanczos,setsar=1,fps={original.FPS}"
+    cap = original.size_cap(dur)
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{ss:.3f}", "-i", str(win)]
+    if has_logo:
+        cmd += ["-i", str(logo)]
+    probe_a = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+                              "-of", "csv=p=0", str(win)], capture_output=True, text=True)
+    audio_idx = 0
+    if not probe_a.stdout.strip():
+        cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+        audio_idx = 2 if has_logo else 1
+    if has_logo:
+        graph = _render._logo_graph(f"[0:v]{vf}[v]", cfg, "v")
+        cmd += ["-filter_complex", graph, "-map", "[out]", "-map", f"{audio_idx}:a:0"]
+    else:
+        cmd += ["-vf", vf, "-map", "0:v:0", "-map", f"{audio_idx}:a:0"]
+    # Esta copia intermedia se vuelve a codificar en wrap_clip: aquí manda la velocidad, no la calidad final.
+    # Mientras se graba el directo hay transcripción y IA compitiendo por CPU; veryfast+crf16 se pasaba de 300 s.
+    cmd += ["-t", f"{dur:.3f}",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20",
+            "-maxrate", str(cap), "-bufsize", str(cap * 2), "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(norm)]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=max(900, int((t["end"] - t["mstart"]) * 8)))
+    if r.returncode != 0 or not norm.exists():
+        raise RuntimeError("No pude normalizar el clip en vivo: " + (r.stderr or "")[-300:])
+    ocfg = original.load(Path(work), content_type=str((t.get("profile") or {}).get("name") or "podcast"))
+    ocfg.update({"intro": "cold", "narrate": True, "meter": False, "poll": True})
+    lo = float(t["mstart"]) - float(t["base"])
+    hi = float(t["end"]) - float(t["base"])
+    in_words = [w for w in (t.get("words") or [])
+                if float(w.get("end") or 0) >= lo and float(w.get("start") or 0) <= hi]
+    text = " ".join(str(w.get("w") or "") for w in in_words).strip()[:2500] or str((t.get("m") or {}).get("title") or "")
+    ex = original.extras(text, ocfg)
+    ex["context"] = hooks.opening_context(ex, in_words, 0.0)
+    # Capciones de lo que se dice, con el mismo estilo de los clips normales. Se queman en el
+    # encode final de wrap_clip (no en la normalización) para no pagar dos codificaciones.
+    caps = Path(work) / f"{stem}_caps.ass"
+    try:
+        caps.write_text(_render.build_ass(t.get("words") or [], lo, hi, layout="casa",
+                                          style=cfg.get("subs")), encoding="utf-8")
+    except Exception as e:  # noqa: BLE001 (sin capciones, pero el clip sigue saliendo)
+        print(f"  aviso: no pude generar subtítulos en vivo ({type(e).__name__}: {str(e)[:100]})", flush=True)
+        caps = None
+    # La marca de agua de la web (@RDmafu) no se estaba dibujando en el directo: el flujo en vivo
+    # usa original.wrap_clip, no render.py. Se quema aquí en el mismo encode final.
+    wm = cfg.get("watermark") if isinstance(cfg.get("watermark"), dict) else None
+    if not wm and config.WATERMARK_TEXT:
+        wm = {"text": config.WATERMARK_TEXT, "pos": config.WATERMARK_POS,
+              "size": config.WATERMARK_SIZE, "opacity": config.WATERMARK_OPACITY}
+    try:
+        original.wrap_clip(norm, ex, out, Path(work), ocfg,
+                           score=int((t.get("m") or {}).get("score") or 75), hook=t.get("hook"),
+                           preset="ultrafast", fast=True, subs=caps, watermark=wm)
+    except Exception as e:  # noqa: BLE001 (si falla la voz, se sube el vertical limpio)
+        print(f"  aviso: Modo Original en vivo falló ({type(e).__name__}: {str(e)[:120]}); subo el vertical", flush=True)
+        shutil.copy(norm, out)
+    finally:
+        norm.unlink(missing_ok=True)
+        if caps is not None:
+            caps.unlink(missing_ok=True)
 
 
 def _duration(path) -> float:
@@ -219,13 +320,14 @@ def process_live(job):
     prof = profiles.get(opts.get("content_type"), opts.get("game"))
     game = opts.get("game") or prof.get("game")
     custom_crop = src.get("custom_crop")
-    clip_layout = profiles.layout_for(prof, src.get("layout"), custom_crop)
+    clip_layout, original_style = choose_live_layout(prof, opts.get("layout") or src.get("layout"), custom_crop)
     secs = profiles.resolve_secs(payload.get("clip_seconds"), prof)
     quality = payload.get("quality", "720p")
     review_sec = _clamp(payload.get("review_minutes"), config.REVIEW_MINUTES, 1, 10) * 60
     max_new = _clamp(payload.get("max_new"), config.LIVE_MAX_NEW, 1, 10)
     min_score = _clamp(payload.get("min_score"), config.LIVE_MIN_SCORE, 0, 100)
     print(f"  Tipo de contenido: {prof['label']}" + (f" · juego: {game}" if game else "")
+          + f" · formato: {'Transformar (voz propia)' if original_style else clip_layout}"
           + f" · máx. {max_new} clips por revisión · puntaje mínimo {min_score}", flush=True)
 
     work = config.WORK_DIR / sid
@@ -384,15 +486,32 @@ def process_live(job):
             raise RuntimeError("ffmpeg conversion a mp4 falló: " + r2.stderr[-400:])
 
         out = work / f"{cid}.mp4"
-        render_clip(win, t["words"], mstart - base, end - base, out, work,
-                    custom_crop=t["custom_crop"], layout=t["layout"], brand=t["brand"],
-                    hook=t["hook"], profile=t["profile"], opts=t["opts"])
+        if t.get("original_style"):
+            render_original_live(win, t, out, work)
+        else:
+            render_clip(win, t["words"], mstart - base, end - base, out, work,
+                        custom_crop=t["custom_crop"], layout=t["layout"], brand=t["brand"],
+                        hook=t["hook"], profile=t["profile"], opts=t["opts"])
         path = f"{sid}/{cid}.mp4"
         db.upload_clip(path, out)
         m["abs_start"], m["abs_end"] = mstart, end
         # La misma ventana que se quemó en el video: incluye la palabra que venía
         # de antes del corte (SMART_START) y deja los tiempos dentro del clip.
         in_clip = sync_words_for_clip(t["all_words"], mstart, end)
+        # Análisis viral AQUÍ, sin esperar a viral.tick: durante un directo el worker
+        # está ocupado y ese tick no corre hasta que termina. Así el clip nace listo
+        # y el piloto puede publicarlo mientras el directo sigue.
+        try:
+            import viral as _viral
+            texto = " ".join(str(w.get("w", "")) for w in in_clip if isinstance(w, dict))
+            v = _viral.run({"title": m.get("title"), "score": m.get("score"), "hashtags": m.get("hashtags")},
+                           texto, None, max(1.0, float(end) - float(mstart)))
+            m["viral"] = v
+            m["viral_status"] = _viral.status_for(v)
+            if config.VIRAL_AUTO_TITLE and v.get("title"):
+                m["title"] = str(v["title"])[:100]
+        except Exception as e:  # noqa: BLE001
+            print(f"  aviso: análisis viral del clip en vivo falló ({type(e).__name__}: {str(e)[:100]})", flush=True)
         db.save_clip(sid, t["user_id"], m, path, out.stat().st_size, in_clip)
 
         for p in (lst, win_ts, win, out):   # borramos todos los temporales
@@ -425,6 +544,17 @@ def process_live(job):
         all_words_snapshot = list(all_words)
         rel_words = [{**w, "start": w["start"] - base, "end": w["end"] - base}
                      for w in all_words_snapshot if w["end"] >= base and w["start"] <= wend]
+        # Los clips malos del directo arrancaban con "Música ... ¡Vamos!": descarta momentos sin diálogo real.
+        filler = {"música", "musica", "music", "[música]", "(música)", "eh", "bueno", "hola", "hey", "vamos"}
+        lo, hi = mstart - base, end - base
+        hablado = [w for w in rel_words if w["start"] >= lo and w["start"] <= hi
+                   and str(w.get("w") or "").strip().lower().strip(".,!?") not in filler]
+        if len(hablado) < 8:
+            print(f"  aviso: momento descartado, sin diálogo real ({lo:.0f}-{hi:.0f}s, {len(hablado)} palabras)", flush=True)
+            pending_paths.difference_update(str(s["path"]) for s in cov)
+            if command:
+                db.finish_command(command["id"], False, "Ese momento no tiene diálogo real")
+            return None
         try:   # que el texto de arriba enganche también en los clips del directo
             live_hook = hooks.best_hook(m.get("hook"), m["title"], rel_words, mstart - base, end - base)
         except Exception:  # noqa: BLE001
@@ -433,6 +563,7 @@ def process_live(job):
             "cid": cid, "cov": cov, "base": base, "mstart": mstart, "end": end,
             "m": m, "words": rel_words, "all_words": all_words_snapshot,
             "custom_crop": custom_crop, "layout": clip_layout, "brand": st.get("brand"),
+            "original_style": original_style,
             "hook": live_hook, "profile": prof, "opts": {**opts, "live_fast": True},
             "user_id": src.get("user_id"), "command": command,
         })

@@ -180,7 +180,7 @@ def grab_frame(clip, at, out):
     return Path(out) if r.returncode == 0 and Path(out).exists() else None
 
 
-def _render_card(ass_text, d, out, workdir, voice=None, color="0x101820", bg=None):
+def _render_card(ass_text, d, out, workdir, voice=None, color="0x101820", bg=None, fast=False):
     """Convierte un guion ASS en una tarjeta de video de `d` segundos (fondo: cuadro borroso con movimiento, o color plano)."""
     workdir = Path(workdir)
     ass = workdir / (Path(out).stem + "_card.ass")
@@ -192,7 +192,9 @@ def _render_card(ass_text, d, out, workdir, voice=None, color="0x101820", bg=Non
         cmd = ["ffmpeg", "-y", "-loop", "1", "-framerate", str(FPS), "-i", str(Path(bg).resolve())]
         # imagen más grande que el cuadro + recorte que se desliza despacio = movimiento sin zoompan (que es lento)
         pre = (f"scale={int(W * 1.12)}:{int(H * 1.12)}:force_original_aspect_ratio=increase,"
-               f"crop={W}:{H}:x='(iw-ow)*min(1,t/{max(d, 1):.2f})':y='(ih-oh)/2',boxblur=22:3,eq=brightness=-0.16:saturation=0.9,")
+               f"crop={W}:{H}:x='(iw-ow)*min(1,t/{max(d, 1):.2f})':y='(ih-oh)/2',"
+               + ("boxblur=6:2," if fast else "boxblur=22:3,")
+               + "eq=brightness=-0.16:saturation=0.9,")
     else:
         cmd = ["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c={color}:s={W}x{H}:r={FPS}:d={d:.2f}"]
         pre = ""
@@ -210,13 +212,13 @@ def _render_card(ass_text, d, out, workdir, voice=None, color="0x101820", bg=Non
     return Path(out)
 
 
-def make_card(text, small, min_dur, out, workdir, voice=None, color="0x101820", bg=None):
+def make_card(text, small, min_dur, out, workdir, voice=None, color="0x101820", bg=None, fast=False):
     """Tarjeta de texto. Si pasas bg (imagen), el fondo es ese cuadro borroso, oscurecido y con un movimiento lento,
     para que no se vea una pantalla muerta; sin bg queda el color plano de siempre."""
     d = max(min_dur, _dur(voice) + 0.7) if voice else min_dur
     ass = (_HEAD + f"Dialogue: 0,0:00:00.00,0:00:{d + 1:05.2f},Big,,0,0,0,,{POP}{_esc(text)}\n"
            + (f"Dialogue: 0,0:00:00.00,0:00:{d + 1:05.2f},Small,,0,0,0,,{{\\fad(250,200)}}{_esc(small)}\n" if small else ""))
-    return _render_card(ass, d, out, workdir, voice, color, bg)
+    return _render_card(ass, d, out, workdir, voice, color, bg, fast=fast)
 
 
 # colores de la encuesta (ASS usa BGR): A = azul, B = rojo
@@ -248,9 +250,9 @@ def _poll_ass(p, page, d):
     return out
 
 
-def make_poll_card(p, page, min_dur, out, workdir, voice=None, bg=None):
+def make_poll_card(p, page, min_dur, out, workdir, voice=None, bg=None, fast=False):
     d = max(min_dur, _dur(voice) + 0.7) if voice else min_dur
-    return _render_card(_poll_ass(p, page, d), d, out, workdir, voice, "0x101820", bg)
+    return _render_card(_poll_ass(p, page, d), d, out, workdir, voice, "0x101820", bg, fast=fast)
 
 
 def _meter_color(pct):
@@ -292,7 +294,7 @@ def size_cap(total_sec):
     return int(min(10_000_000, max(1_000_000, config.CLIP_MAX_MB * 1_000_000 * 8 / max(total_sec, 1.0) - 192_000)))
 
 
-def concat(parts, out, workdir, vf_extra=None, audio_extra=None):
+def concat(parts, out, workdir, vf_extra=None, audio_extra=None, preset=None, fast=False, watermark=None):
     """Une las partes. `audio_extra` = {índice_de_parte: archivo_de_voz}: mezcla la voz sobre esa parte SIN tarjeta previa."""
     vf_extra = vf_extra or {}
     audio_extra = audio_extra or {}
@@ -313,13 +315,30 @@ def concat(parts, out, workdir, vf_extra=None, audio_extra=None):
                      f"aresample=48000,aformat=channel_layouts=stereo[a{i}]")
         else:
             audio = f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo[a{i}]"
-        fl.append(f"[{i}:v]fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},setsar=1,{extra}format=yuv420p[v{i}];"
+        # fast=True: el directo ya entrega las partes a 1080x1920; escalarlas otra vez con lanczos
+        # costaba ~40 s por clip y no cambiaba la imagen (mismo encuadre, mismo tamaño).
+        fit = "setsar=1" if fast else f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},setsar=1"
+        fl.append(f"[{i}:v]fps={FPS},{fit},{extra}format=yuv420p[v{i}];"
                   + audio)
     graph = ";".join(fl) + ";" + "".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[v][a]"
+    vmap = "v"
+    if watermark and watermark.get("text"):
+        wm = str(watermark["text"]).replace(":", "\\:").replace("'", "\\'")
+        pos_map = {"tl": "x=20:y=20", "tr": "x=w-tw-20:y=20", "bl": "x=20:y=h-th-20",
+                   "br": "x=w-tw-20:y=h-th-20", "center": "x=(w-tw)/2:y=(h-th)/2"}
+        pos = pos_map.get(str(watermark.get("pos") or "br").lower(), pos_map["br"])
+        alpha = float(watermark.get("opacity", 0.6))
+        size = int(watermark.get("size", 18))
+        graph += (f";[v]drawtext=text='{wm}':fontsize={size}:fontcolor=white@{alpha:.2f}:"
+                  f"borderw=2:bordercolor=black@{alpha:.2f}:{pos}:"
+                  "fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf[vWm]")
+        vmap = "vWm"
     # Tope de tamaño: el resultado final NUNCA pasa de CLIP_MAX_MB (Supabase rechaza archivos de 50 MB o más).
-    cap = size_cap(sum(_dur(p) for p in parts) or 60.0)
-    cmd = ["ffmpeg", "-y", *ins, "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
-           "-c:v", "libx264", "-preset", config.CLIP_PRESET, "-crf", str(config.CLIP_CRF), "-maxrate", str(cap), "-bufsize", str(cap * 2),
+    total = sum(_dur(p) for p in parts) or 60.0
+    # En el directo dejamos margen extra para no pasar de 44 MB con el audio y los picos de bitrate.
+    cap = size_cap(total * (1.08 if fast else 1.0))
+    cmd = ["ffmpeg", "-y", *ins, "-filter_complex", graph, "-map", f"[{vmap}]", "-map", "[a]",
+           "-c:v", "libx264", "-preset", str(preset or config.CLIP_PRESET), "-crf", str(config.CLIP_CRF), "-maxrate", str(cap), "-bufsize", str(cap * 2),
            "-profile:v", "high", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(Path(out).resolve())]
     r = subprocess.run(cmd, cwd=workdir, capture_output=True, text=True)
     if r.returncode != 0:
@@ -327,7 +346,7 @@ def concat(parts, out, workdir, vf_extra=None, audio_extra=None):
     return Path(out)
 
 
-def wrap_clip(clip, ex, out, workdir, cfg, score=75, hook=None):
+def wrap_clip(clip, ex, out, workdir, cfg, score=75, hook=None, preset=None, fast=False, subs=None, watermark=None):
     """Envuelve el clip. intro="cold" (por defecto): el clip arranca EN EL PRIMER CUADRO con el gancho arriba y el
     contexto debajo; la voz se mezcla SOBRE el video (sin tarjeta que frene). `hook` se quema aquí solo en Transformar,
     porque en el flujo normal render.py ya lo quemó antes de llegar. intro="card": tarjeta narrada antes (legado).
@@ -350,25 +369,30 @@ def wrap_clip(clip, ex, out, workdir, cfg, score=75, hook=None):
             v1 = voice(ex["context"], "v1")
             bg_in = grab_frame(clip, "first", workdir / f"{stem}_bg_in.png")
             temp += [bg_in, v1]
-            a = make_card(ex["context"], cfg["show"], 2.2, workdir / f"{stem}_in.mp4", workdir, v1, bg=bg_in)
+            a = make_card(ex["context"], cfg["show"], 2.2, workdir / f"{stem}_in.mp4", workdir, v1, bg=bg_in, fast=fast)
             temp.append(a)
             parts += [a, clip]
         if cfg["poll"] and ex.get("poll"):
             p = ex["poll"]
             v2 = voice(f"{p['q']} Comenta A o B.", "v2")
-            b = make_poll_card(p, cfg.get("page", ""), 2.8, workdir / f"{stem}_out.mp4", workdir, v2, bg=bg_out)
+            b = make_poll_card(p, cfg.get("page", ""), 2.8, workdir / f"{stem}_out.mp4", workdir, v2, bg=bg_out, fast=fast)
         else:
             v2 = voice(ex["outro"], "v2")
-            b = make_card(ex["outro"], cfg["page"], 2.8, workdir / f"{stem}_out.mp4", workdir, v2, bg=bg_out)
+            b = make_card(ex["outro"], cfg["page"], 2.8, workdir / f"{stem}_out.mp4", workdir, v2, bg=bg_out, fast=fast)
         temp += [b, v2]
         parts.append(b)
         if cfg["meter"] or cold or (cold and hook):
             mass = workdir / f"{stem}_meter.ass"
             _meter_ass(score, mass, intro=ex["context"] if cold else None, show_meter=bool(cfg["meter"]),
                        hook=hook if cold else None)
-            extra[0 if cold else 1] = f"subtitles={mass.name}"
+            key = 0 if cold else 1
+            filters = [f"subtitles={mass.name}"]
+            if subs and Path(subs).exists():   # capciones del directo: se queman en el mismo encode final
+                filters.append(f"subtitles={Path(subs).name}")
+                temp.append(Path(subs))
+            extra[key] = ",".join(filters)
             temp.append(mass)
-        concat(parts, out, workdir, extra, audio_extra)
+        concat(parts, out, workdir, extra, audio_extra, preset=preset, fast=fast, watermark=watermark)
     finally:
         for p in temp:
             if p:

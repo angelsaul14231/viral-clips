@@ -111,15 +111,16 @@ export async function POST(req: Request) {
   const tri = (v: unknown) => (v === "1" || v === true ? "1" : v === "0" || v === false ? "0" : "auto");
   const safeTpl = typeof brand_template === "string" && /^[a-z0-9-]{1,40}$/.test(brand_template) ? brand_template : null;
   const originalOn = !(get("original") === "0" || get("original") === false);
+  const safeLayout = ["crop", "casa", "split", "split_eq", "split_game", "blur", "duo", "original"].includes(String(layout)) ? String(layout) : "crop";
+  const finalLayout = kind === "transform" || kind === "text_to_video" ? "crop" : safeLayout;
   const options: Record<string, unknown> = {
     content_type: safeType, game: safeGame, progress_bar: progress_bar === true || progress_bar === "true" || progress_bar === "1",
     brand_template: safeTpl, bleep: tri(bleep), loudnorm: tri(loudnorm), zoom: tri(zoom), slowmo: tri(slowmo), tighten: tri(tighten),
+    layout: finalLayout,   // el worker también lo lee del payload, no solo de la columna sources.layout
   };
   if (kind === "transform") options.original = originalOn;
   if (kind === "text_to_video") Object.assign(options, { prompt: promptIA, style: styleIA, music: musicIA });
   Object.assign(safe, options);
-  const safeLayout = ["crop", "casa", "split", "split_eq", "split_game", "blur", "duo"].includes(String(layout)) ? String(layout) : "crop";
-  const finalLayout = kind === "transform" || kind === "text_to_video" ? "crop" : safeLayout;
 
   const db = serverClient();
   if (!db) return NextResponse.json({ ok: true, demo: true, message: "Modo demo: conecta Supabase para encolar de verdad." });

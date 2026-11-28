@@ -12,15 +12,16 @@ export async function POST(req: NextRequest) {
 
   const nuevoEstado = accion === "aprobar" ? "aprobado" : "rechazado";
 
-  const { error } = await supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .from("usuarios_autorizados")
     .update({
       estado: nuevoEstado,
       aprobado_en: accion === "aprobar" ? new Date().toISOString() : null,
     })
-    .eq("fb_id", fb_id);
+    .or(`fb_id.eq.${fb_id},codigo_solicitud.eq.${fb_id}`)
+    .select("fb_id, estado, aprobado_en");
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, actualizados: data?.length ?? 0, filas: data });
 }
 

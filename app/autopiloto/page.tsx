@@ -5,10 +5,21 @@ import Link from "next/link";
 type Page = { id: string; name: string; project?: string; projectId?: number };
 type Project = { id: number; nombre: string; paginas: { id: string; name: string }[]; error?: string };
 type Config = { enabled: boolean; page_ids: string[]; auto_approve: boolean; max_per_run: number; updated_at?: string | null };
+type QueueItem = {
+  id: string;
+  clip_id: string;
+  title: string;
+  page: string;
+  network: string;
+  status: string;
+  scheduled_at: string;
+  error?: string | null;
+};
 type Data = {
   config: Config;
   projects: Project[];
   pages: Page[];
+  queue: QueueItem[];
   status: { savedAt: string | null; workerSyncsEvery: string; queueEvery: string };
   error?: string;
 };
@@ -71,6 +82,25 @@ export default function Autopiloto() {
     await load();
   }
 
+  async function publicarAhora(postId: string) {
+    setBusy(`ahora:${postId}`);
+    setNote("");
+    const r = await fetch("/api/autopiloto", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "ahora", post_id: postId }),
+    }).catch(() => null);
+    const j: any = await r?.json().catch(() => ({}));
+    setBusy("");
+    if (!r?.ok) {
+      setErr(j?.error ?? "No se pudo adelantar el clip");
+      return;
+    }
+    setErr("");
+    setNote("Clip adelantado: el worker lo publica en ~30 s.");
+    await load();
+  }
+
   function toggle(id: string) {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -99,7 +129,7 @@ export default function Autopiloto() {
             {st?.savedAt ? `Guardado: ${new Date(st.savedAt).toLocaleString()}` : "Aún no se guardó configuración"}
           </div>
           <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-            El worker lee el cambio cada {st?.workerSyncsEvery ?? "15 s"} y encola cada {st?.queueEvery ?? "2 min"} · páginas marcadas: {cfg?.page_ids?.length ?? 0}
+            El worker lee el cambio cada {st?.workerSyncsEvery ?? "15 s"} y encola cada minuto · páginas marcadas: {cfg?.page_ids?.length ?? 0}
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -141,10 +171,44 @@ export default function Autopiloto() {
         ))}
       </div>
 
+      <h3 style={{ marginTop: 20 }}>
+        Clips programados <small style={{ color: "var(--muted)", fontWeight: 400 }}>({data?.queue?.length ?? 0})</small>
+      </h3>
+      <p style={{ fontSize: 13, color: "var(--muted)", marginTop: -8 }}>
+        Clips en cola y ya publicados por el piloto. “Publicar ahora” adelanta los que siguen esperando su hora.
+      </p>
+      <div className="card" style={{ display: "grid", gap: 10 }}>
+        {(data?.queue ?? []).length === 0 && (
+          <small style={{ color: "var(--muted)" }}>Todavía no hay clips programados. Sube un clip y en ≤2 min aparece aquí.</small>
+        )}
+        {(data?.queue ?? []).map((q) => (
+          <div
+            key={q.id}
+            style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center", borderBottom: "1px solid var(--line)", paddingBottom: 10 }}
+          >
+            <div style={{ minWidth: 240 }}>
+              <b style={{ fontSize: 14 }}>🎬 {q.title}</b>
+              <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>
+                📘 {q.page} · 🕒 {new Date(q.scheduled_at).toLocaleString()} ·{" "}
+                <span style={{ color: q.status === "error" ? "#ef4444" : q.status === "publishing" ? "var(--cyan2)" : q.status === "published" ? "var(--emerald)" : "var(--muted)" }}>
+                  {q.status === "queued" ? "En cola" : q.status === "publishing" ? "Publicando…" : q.status === "published" ? "✅ Publicado" : "Con error"}
+                </span>
+              </div>
+              {q.error && <div style={{ fontSize: 12, color: "#ef4444", marginTop: 2 }}>{q.error}</div>}
+            </div>
+            {q.status === "queued" && (
+              <button className="btn ghost" disabled={!!busy} onClick={() => publicarAhora(q.id)}>
+                {busy === `ahora:${q.id}` ? "Adelantando…" : "▶ Publicar ahora"}
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+
       <div className="card" style={{ marginTop: 18, display: "grid", gap: 8 }}>
         <b>¿Cómo va a publicar?</b>
         <small style={{ color: "var(--muted)" }}>
-          Los clips pasan por Hacerlo viral, se aprueban solos y entran en la cola del worker en los mejores horarios aprendidos. Cada clip sale en cada página marcada, con una separación de 45 segundos entre páginas para no parecer spam.
+          Los clips pasan por Hacerlo viral y se aprueban solos si tienen punch y no tienen riesgos. Los que acaban de subirse (o salen de un directo) se publican en ~2 min; los demás esperan los mejores horarios aprendidos. Cada clip sale en cada página marcada, con 45 segundos entre páginas para no parecer spam.
         </small>
         <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 14 }}>
           Máximo de clips por tanda:{" "}

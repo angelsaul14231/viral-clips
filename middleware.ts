@@ -14,7 +14,26 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next(); // en tu PC (desarrollo) pasa sin contraseña
   }
 
-  if (pathname === "/login" || pathname === "/api/login" || pathname === "/api/registro" || pathname === "/api/logout") return NextResponse.next();
+  // Rutas que se llaman sin sesión de la app: el cron de Supabase usa Bearer CRON_SECRET
+  // y el login del panel de Facebook usa ADMIN_PASSWORD. Cada una valida su propio secreto.
+  const publicas = [
+    "/login",
+    "/api/login",
+    "/api/registro",
+    "/api/logout",
+    "/api/cron",
+    "/api/fb/cron",
+    "/api/fb/admin/login",
+  ];
+  if (publicas.includes(pathname)) return NextResponse.next();
+  // El worker llama sin cookie de la app: el POST del piloto valida su firma HMAC
+  // con R2_SECRET_ACCESS_KEY por dentro (y la UI comprueba su sesión allí mismo).
+  // El GET sigue protegido aquí para no exponer la cola públicamente.
+  if (req.method === "POST" && (pathname === "/api/autopiloto" || pathname === "/api/autopiloto/publicar")) {
+    return NextResponse.next();
+  }
+  // El panel admin valida su propia cookie firmada dentro de cada ruta.
+  if (pathname.startsWith("/api/fb/admin/")) return NextResponse.next();
 
   // Sesión de cuenta (usuario + contraseña) o, como antes, solo la clave de acceso.
   if (await verifySession(req.cookies.get("cf_session")?.value, sessionSecret())) return NextResponse.next();

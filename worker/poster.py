@@ -161,6 +161,11 @@ def _loop():
                 fn()
             except Exception as e:  # noqa: BLE001  (publicar es un extra: nunca debe tumbar nada)
                 print(f"{name}: error ({type(e).__name__}: {str(e)[:100]})", flush=True)
+        # La web y el worker tienen Supabase distintas: subimos la cola y bajamos los "Publicar ahora".
+        try:
+            db.sync_autopilot_queue_to_web()
+        except Exception as e:  # noqa: BLE001
+            print(f"Cola web: error ({type(e).__name__}: {str(e)[:100]})", flush=True)
         time.sleep(config.POSTER_SECONDS)
 
 
