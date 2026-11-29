@@ -21,9 +21,30 @@ export type AutopilotConfig = {
   page_ids: string[];
   auto_approve: boolean;
   max_per_run: number;
+  instagram?: boolean;
   updated_at?: string | null;
   queue?: QueueItem[];
   advance?: string[];
+  ig_pending?: IgPendiente[];
+  ig_last?: IgHistorial[];
+  /** IDs de post ya enviados a Instagram: evita duplicar el Reel si el clip sale en varias Páginas. */
+  ig_done?: string[];
+};
+
+export type IgPendiente = {
+  post_id: string;
+  container_id: string;
+  caption: string;
+  created_at: string;
+  page_id?: string; // solo referencia de la Página de Facebook que disparó el envío
+};
+export type IgHistorial = {
+  post_id?: string;
+  ok: boolean;
+  id?: string;
+  error?: string;
+  at: string;
+  page_id?: string;
 };
 
 /**
@@ -43,7 +64,7 @@ export function autorizadoWorker(rawBody: string, header: string | null): boolea
 }
 
 export async function leerConfig(): Promise<{ error: string | null; data: AutopilotConfig }> {
-  const vacia: AutopilotConfig = { enabled: false, page_ids: [], auto_approve: true, max_per_run: 5, updated_at: null };
+  const vacia: AutopilotConfig = { enabled: false, page_ids: [], auto_approve: true, max_per_run: 5, instagram: false, updated_at: null };
   if (!secretoCompartido()) return { error: "Falta R2_SECRET_ACCESS_KEY en Vercel (la misma de worker/.env)", data: vacia };
   const { data, error } = await supabaseAdmin
     .from("connections")
@@ -78,6 +99,31 @@ export async function leerConfig(): Promise<{ error: string | null; data: Autopi
     .map(String)
     .filter((x) => idRe.test(x))
     .slice(-20);
+  const ig_pending: IgPendiente[] = (Array.isArray(d.ig_pending) ? d.ig_pending : [])
+    .filter((x: any) => x && /^\d{5,}$/.test(String(x.container_id ?? "")))
+    .slice(-20)
+    .map((x: any) => ({
+      post_id: idRe.test(String(x.post_id ?? "")) ? String(x.post_id) : "",
+      page_id: /^\d{5,}$/.test(String(x.page_id ?? "")) ? String(x.page_id) : undefined,
+      container_id: String(x.container_id),
+      caption: String(x.caption || "").slice(0, 2200),
+      created_at: String(x.created_at || new Date().toISOString()),
+    }));
+  const ig_last: IgHistorial[] = (Array.isArray(d.ig_last) ? d.ig_last : [])
+    .filter((x: any) => x && typeof x === "object")
+    .slice(-10)
+    .map((x: any) => ({
+      post_id: idRe.test(String(x.post_id ?? "")) ? String(x.post_id) : undefined,
+      page_id: /^\d{5,}$/.test(String(x.page_id ?? "")) ? String(x.page_id) : undefined,
+      ok: Boolean(x.ok),
+      id: x.id ? String(x.id) : undefined,
+      error: x.error ? String(x.error).slice(0, 300) : undefined,
+      at: String(x.at || new Date().toISOString()),
+    }));
+  const ig_done: string[] = (Array.isArray(d.ig_done) ? d.ig_done : [])
+    .map(String)
+    .filter((x) => idRe.test(x))
+    .slice(-200);
   return {
     error: null,
     data: {
@@ -85,9 +131,13 @@ export async function leerConfig(): Promise<{ error: string | null; data: Autopi
       page_ids: (Array.isArray(d.page_ids) ? d.page_ids : []).map(String).filter((x) => /^\d+$/.test(x)),
       auto_approve: d.auto_approve === undefined ? true : Boolean(d.auto_approve),
       max_per_run: Math.max(1, Math.min(25, Number(d.max_per_run) || 5)),
+      instagram: d.instagram === undefined ? false : Boolean(d.instagram),
       updated_at: data?.updated_at ?? null,
       queue,
       advance,
+      ig_pending,
+      ig_last,
+      ig_done,
     },
   };
 }

@@ -4,7 +4,16 @@ import Link from "next/link";
 
 type Page = { id: string; name: string; project?: string; projectId?: number };
 type Project = { id: number; nombre: string; paginas: { id: string; name: string }[]; error?: string };
-type Config = { enabled: boolean; page_ids: string[]; auto_approve: boolean; max_per_run: number; updated_at?: string | null };
+type Config = {
+  enabled: boolean;
+  page_ids: string[];
+  auto_approve: boolean;
+  max_per_run: number;
+  instagram?: boolean;
+  updated_at?: string | null;
+  ig_last?: { post_id?: string; page_id: string; ok: boolean; id?: string; error?: string; at: string }[];
+};
+type IgStatus = { conectada: boolean; username?: string; accountType?: string | null; igId?: string; error?: string };
 type QueueItem = {
   id: string;
   clip_id: string;
@@ -31,6 +40,8 @@ export default function Autopiloto() {
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
+  const [igStatus, setIgStatus] = useState<IgStatus | null>(null);
+  const [igOn, setIgOn] = useState(false);
 
   const load = useCallback(async () => {
     const r = await fetch("/api/autopiloto", { cache: "no-store" }).catch(() => null);
@@ -44,13 +55,25 @@ export default function Autopiloto() {
     setData(d);
     setSelected(new Set(d.config.page_ids ?? []));
     setMaxPerRun(d.config.max_per_run ?? 5);
+    setIgOn(Boolean(d.config.instagram));
+  }, []);
+
+  const loadIg = useCallback(async () => {
+    const r = await fetch("/api/ig/estado", { cache: "no-store" }).catch(() => null);
+    const j: IgStatus = (await r?.json().catch(() => ({}))) as any;
+    setIgStatus(r?.ok ? j : { conectada: false, error: j?.error || "No se pudo consultar Instagram" });
   }, []);
 
   useEffect(() => {
     load();
+    loadIg();
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("ig") === "ok") {
+      setNote("Instagram conectado. Activa la casilla de Instagram y guarda para que el piloto publique Reels en tu perfil.");
+      window.history.replaceState(null, "", window.location.pathname);
+    }
     const t = setInterval(load, 15000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [load, loadIg]);
 
   const allPages = useMemo(() => data?.pages ?? [], [data]);
 
@@ -60,7 +83,7 @@ export default function Autopiloto() {
     const r = await fetch("/api/autopiloto", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, page_ids: [...selected], max_per_run: maxPerRun, ...extra }),
+      body: JSON.stringify({ action, page_ids: [...selected], max_per_run: maxPerRun, instagram: igOn, ...extra }),
     }).catch(() => null);
     const j: any = await r?.json().catch(() => ({}));
     setBusy("");
@@ -141,6 +164,38 @@ export default function Autopiloto() {
         </div>
       </div>
 
+      <div className="card" style={{ marginTop: 14, display: "grid", gap: 8 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+          <div>
+            <b style={{ fontSize: 16 }}>📸 Instagram en tu perfil</b>
+            <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>
+              Login propio de Instagram: publica Reels directo a tu cuenta profesional, sin pasar por la Página de Facebook.
+            </div>
+          </div>
+          {igStatus?.conectada ? (
+            <span style={{ color: "var(--emerald)", fontSize: 14 }}>
+              ✅ @{igStatus.username || "Instagram"} {igStatus.accountType ? `· ${igStatus.accountType}` : ""}
+            </span>
+          ) : (
+            <a className="btn" href="/api/ig/login">🔗 Conectar Instagram</a>
+          )}
+        </div>
+        {!igStatus?.conectada && igStatus?.error && (
+          <small style={{ color: "var(--muted)" }}>{igStatus.error}</small>
+        )}
+        <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 14 }}>
+          <input
+            type="checkbox" checked={igOn} disabled={!igStatus?.conectada || !!busy}
+            onChange={(e) => setIgOn(e.target.checked)} style={{ width: 17, height: 17 }}
+          />
+          Publicar también en Instagram (Reels)
+        </label>
+        <small style={{ color: "var(--muted)" }}>
+          Tu Instagram debe ser Business/Creator y la app de Meta tener habilitado “Instagram API con Login de Instagram”.
+          Marca la casilla y pulsa <b>Guardar páginas</b> para aplicar el cambio.
+        </small>
+      </div>
+
       {!data?.projects?.length && (
         <div className="banner">
           No hay cuentas de Facebook conectadas. Conecta tu cuenta en el menú <Link href="/facebook" style={{ color: "var(--cyan2)" }}>Facebook</Link> y vuelve aquí.
@@ -205,10 +260,21 @@ export default function Autopiloto() {
         ))}
       </div>
 
+      {!!cfg?.ig_last?.length && (
+        <div className="card" style={{ marginTop: 14, display: "grid", gap: 6 }}>
+          <b style={{ fontSize: 14 }}>📸 Reels publicados en Instagram</b>
+          {cfg?.ig_last?.map((x, i) => (
+            <small key={`${x.at}-${i}`} style={{ color: x.ok ? "var(--emerald)" : "#ef4444" }}>
+              {new Date(x.at).toLocaleString()} · {x.ok ? `✅ Publicado (${x.id || "IG"})` : `❌ ${x.error || "No se pudo publicar"}`}
+            </small>
+          ))}
+        </div>
+      )}
+
       <div className="card" style={{ marginTop: 18, display: "grid", gap: 8 }}>
         <b>¿Cómo va a publicar?</b>
         <small style={{ color: "var(--muted)" }}>
-          Los clips pasan por Hacerlo viral y se aprueban solos si tienen punch y no tienen riesgos. Los que acaban de subirse (o salen de un directo) se publican en ~2 min; los demás esperan los mejores horarios aprendidos. Cada clip sale en cada página marcada, con 45 segundos entre páginas para no parecer spam.
+          Los clips pasan por Hacerlo viral y se aprueban solos si tienen punch y no tienen riesgos. Los que acaban de subirse (o salen de un directo) se publican en ~2 min; los demás esperan los mejores horarios aprendidos. Cada clip sale en cada Página marcada (Facebook) y, si lo activas, también como Reel en tu perfil de Instagram, con 45 segundos entre publicaciones para no parecer spam.
         </small>
         <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 14 }}>
           Máximo de clips por tanda:{" "}
@@ -219,7 +285,7 @@ export default function Autopiloto() {
           />
         </label>
         <small style={{ color: "var(--muted)" }}>
-          Corre <code>supabase/migrations/0020_autopiloto.sql</code> en <b>las dos Supabase</b>: la de la web (donde está tu cuenta de Facebook) y la del worker (donde están los clips). La firma usa la misma llave R2/Tigris que ya configuramos; abre una vez /almacenamiento y comprueba que diga Conexión OK.
+          Corre <code>supabase/PEGAR-AHORA.sql</code> en <b>las dos Supabase</b>: la de la web (cuentas de Facebook e Instagram) y la del worker (clips). La firma usa la misma llave R2/Tigris que ya configuramos; abre una vez /almacenamiento y comprueba que diga Conexión OK.
         </small>
       </div>
     </>

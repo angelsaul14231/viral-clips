@@ -54,14 +54,16 @@ def _cover_bytes(clip, db):
         return None
 
 
-def publish_to_page(page_id, post, clip):
-    """Piloto automático: la web firma el clip y publica en esta página con su token fresco."""
+def publish_to_page(page_id, post, clip, cover_path=""):
+    """Piloto automático: la web firma el clip y publica en esta página con su token fresco.
+    `cover_path` es la miniatura elegida en Hacerlo viral; la web la firma y la usa de portada en Instagram."""
     if not config.WEB_URL:
         raise RuntimeError("Falta WEB_URL en worker/.env")
     title, text = caption(clip, f"facebook:{page_id}")
     body = json.dumps({
         "post_id": str(post.get("id") or ""), "page_id": str(page_id),
         "storage_path": clip["storage_path"], "title": title, "message": text,
+        "cover_path": str(cover_path or ""),
     }).encode("utf-8")
     secret = config.R2_SECRET_ACCESS_KEY
     if not secret:
@@ -84,6 +86,11 @@ def publish_to_page(page_id, post, clip):
         raise RuntimeError(f"la web no pudo publicar en la página {page_id}: {type(e).__name__}: {detail or str(e)[:120]}")
     if not out.get("ok"):
         raise RuntimeError(str(out.get("error") or "Facebook no aceptó el reel")[:300])
+    ig = out.get("ig") or {}
+    if ig.get("ok") and not ig.get("skipped"):
+        print(f"  Instagram: Reel {'en proceso' if ig.get('pending') else 'publicado'} ({ig.get('id') or 'pendiente'})", flush=True)
+    elif ig.get("error"):
+        print(f"  Instagram: no se pudo publicar ({str(ig['error'])[:120]})", flush=True)
     return out.get("id") or ""
 
 
@@ -95,7 +102,11 @@ def publish_post(post, clip, db, workdir=None, fb=None, ig=None, yt=None):
         raise RuntimeError("el clip no tiene archivo")
     page = fb_page_of(net)
     if page:
-        return publish_to_page(page, post, clip)
+        try:
+            portada = db.cover_path(clip) or ""
+        except Exception:  # noqa: BLE001  (la portada es opcional)
+            portada = ""
+        return publish_to_page(page, post, clip, portada)
     if net == "instagram":
         if ig is None:
             import publisher_ig as ig

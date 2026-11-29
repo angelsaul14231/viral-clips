@@ -24,6 +24,7 @@ export async function middleware(req: NextRequest) {
     "/api/cron",
     "/api/fb/cron",
     "/api/fb/admin/login",
+    "/api/ig/auth/callback", // valida el state con su propia cookie; no necesita la sesión de la app
   ];
   if (publicas.includes(pathname)) return NextResponse.next();
   // El worker llama sin cookie de la app: el POST del piloto valida su firma HMAC

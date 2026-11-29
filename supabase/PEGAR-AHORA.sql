@@ -100,5 +100,20 @@ BEGIN
 END $$;
 
 INSERT INTO public.connections (network, data)
-VALUES ('autopilot', '{"enabled": false, "page_ids": [], "auto_approve": true, "max_per_run": 5}'::jsonb)
+VALUES ('autopilot', '{"enabled": false, "page_ids": [], "auto_approve": true, "max_per_run": 5, "instagram": false}'::jsonb)
 ON CONFLICT (network) DO NOTHING;
+
+-- Instagram con LOGIN PROPIO: el piloto publica Reels directo al perfil profesional conectado.
+-- El token se guarda encriptado; nunca se expone al navegador.
+CREATE TABLE IF NOT EXISTS public.cuentas_ig (
+  id bigserial PRIMARY KEY,
+  ig_user_id text NOT NULL UNIQUE,
+  username text NOT NULL DEFAULT '',
+  account_type text,
+  token_encriptado text NOT NULL,
+  token_expira_en timestamptz,
+  creado_en timestamptz NOT NULL DEFAULT now(),
+  actualizado_en timestamptz NOT NULL DEFAULT now(),
+  token_invalido_en timestamptz
+);
+ALTER TABLE public.cuentas_ig ENABLE ROW LEVEL SECURITY;

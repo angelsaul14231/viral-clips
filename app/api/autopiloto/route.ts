@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/db";
 import { autorizadoWorker, leerConfig, projects } from "@/lib/autopilot";
-import type { QueueItem } from "@/lib/autopilot";
+import type { IgHistorial, IgPendiente, QueueItem } from "@/lib/autopilot";
+import { cuentaIgActiva, estadoContenedor, publicarContenedor } from "@/lib/igServer";
 import { authToken, sessionSecret, verifySession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -68,6 +69,40 @@ async function guardar(data: Record<string, unknown>): Promise<string | null> {
   return r.error ? msg(r.error.message) : null;
 }
 
+/** Reels de Instagram que quedaron "en proceso": la sync los termina sin volver a crear el contenedor. */
+async function finalizarIg(pendientes: IgPendiente[]): Promise<{ pendientes: IgPendiente[]; historial: IgHistorial[] }> {
+  const quedan: IgPendiente[] = [];
+  const historial: IgHistorial[] = [];
+  const lote = pendientes.filter((p) => /^\d{5,}$/.test(String(p.container_id))).slice(0, 5);
+  for (const p of lote) {
+    const at = new Date().toISOString();
+    try {
+      const { cuenta } = await cuentaIgActiva();
+      if (!cuenta) throw new Error("Sin cuenta de Instagram conectada en /autopiloto");
+      const st = await estadoContenedor(String(p.container_id), cuenta.token);
+      if (st.code === "FINISHED") {
+        const id = await publicarContenedor(cuenta.igId, String(p.container_id), cuenta.token);
+        historial.push({ post_id: p.post_id, page_id: p.page_id, ok: true, id, at });
+      } else if (st.code === "PUBLISHED") {
+        historial.push({ post_id: p.post_id, page_id: p.page_id, ok: true, id: String(p.container_id), at });
+      } else if (st.code === "ERROR" || st.code === "EXPIRED") {
+        historial.push({ post_id: p.post_id, page_id: p.page_id, ok: false, error: `Instagram: ${st.detalle || st.code}`, at });
+      } else if (Date.now() - Date.parse(String(p.created_at || at)) > 20 * 60_000) {
+        historial.push({ post_id: p.post_id, page_id: p.page_id, ok: false, error: "Instagram tardó demasiado en procesar el Reel", at });
+      } else {
+        quedan.push(p);
+      }
+    } catch (e: any) {
+      if (Date.now() - Date.parse(String(p.created_at || at)) > 20 * 60_000) {
+        historial.push({ post_id: p.post_id, page_id: p.page_id, ok: false, error: String(e?.message || e).slice(0, 300), at });
+      } else {
+        quedan.push(p);
+      }
+    }
+  }
+  return { pendientes: [...quedan, ...pendientes.slice(lote.length)].slice(-20), historial };
+}
+
 /** Worker y web tienen Supabase distintas: la cola se espeja desde el worker con HMAC. */
 function enCola(queue: QueueItem[] | undefined, pageIds: string[]): QueueItem[] {
   if (!pageIds.length) return [];
@@ -124,10 +159,16 @@ export async function POST(req: NextRequest) {
       .map(String)
       .filter((x) => ID_RE.test(x) && !ack.has(x))
       .slice(0, 20);
-    const siguiente = { ...actual, queue: limpiarQueue(b.queue), advance };
+    const pendientes = (Array.isArray(actual.ig_pending) ? actual.ig_pending : []) as IgPendiente[];
+    const ig = pendientes.length ? await finalizarIg(pendientes) : { pendientes: [], historial: [] as IgHistorial[] };
+    const historial = [...ig.historial, ...(Array.isArray(actual.ig_last) ? actual.ig_last : [])]
+      .slice(0, 10) as IgHistorial[];
+    const hechos = ig.historial.filter((x) => x.ok && x.post_id).map((x) => String(x.post_id));
+    const igDone = [...new Set([...(Array.isArray(actual.ig_done) ? actual.ig_done.map(String) : []), ...hechos])].slice(-200);
+    const siguiente = { ...actual, queue: limpiarQueue(b.queue), advance, ig_pending: ig.pendientes, ig_last: historial, ig_done: igDone };
     const error = await guardar(siguiente);
     if (error) return NextResponse.json({ error }, { status: 500 });
-    return NextResponse.json({ ok: true, advance });
+    return NextResponse.json({ ok: true, advance, ig: { publicados: ig.historial.filter((x) => x.ok).length, pendientes: ig.pendientes.length } });
   }
 
   if (!firmado && !(await esUsuario(req))) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
@@ -163,6 +204,7 @@ export async function POST(req: NextRequest) {
         auto_approve: false,
         page_ids: current.data.page_ids,
         max_per_run: current.data.max_per_run,
+        instagram: current.data.instagram ?? false,
       });
       if (error) return NextResponse.json({ error }, { status: 500 });
       return NextResponse.json({ ok: true, queued: 0, page_ids: current.data.page_ids });
@@ -176,7 +218,8 @@ export async function POST(req: NextRequest) {
     const max_per_run = Math.max(1, Math.min(25, Number(b.max_per_run ?? current.data.max_per_run) || 5));
     const auto_approve = action === "encender" ? true : b.auto_approve === undefined ? current.data.auto_approve : Boolean(b.auto_approve);
     const enabled = action === "encender" ? true : current.data.enabled;
-    const error = await guardar({ ...actual, enabled, page_ids, auto_approve, max_per_run });
+    const instagram = b.instagram === undefined ? current.data.instagram ?? false : Boolean(b.instagram);
+    const error = await guardar({ ...actual, enabled, page_ids, auto_approve, max_per_run, instagram });
     if (error) return NextResponse.json({ error }, { status: 500 });
     return NextResponse.json({ ok: true, queued: 0, warnings: [], page_ids });
   }
