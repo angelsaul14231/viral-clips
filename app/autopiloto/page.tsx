@@ -67,9 +67,14 @@ export default function Autopiloto() {
   useEffect(() => {
     load();
     loadIg();
-    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("ig") === "ok") {
-      setNote("Instagram conectado. Activa la casilla de Instagram y guarda para que el piloto publique Reels en tu perfil.");
-      window.history.replaceState(null, "", window.location.pathname);
+    if (typeof window !== "undefined") {
+      const ig = new URLSearchParams(window.location.search).get("ig");
+      if (ig === "ok") {
+        setNote("Instagram conectado. Activa la casilla de Instagram y guarda para que el piloto publique Reels en tu perfil.");
+      } else if (ig) {
+        setNote("Error de Instagram: " + ig.replace(/\+/g, " ").slice(0, 300));
+      }
+      if (ig) window.history.replaceState(null, "", window.location.pathname);
     }
     const t = setInterval(load, 15000);
     return () => clearInterval(t);
@@ -143,7 +148,7 @@ export default function Autopiloto() {
         Un botón y listo: saca clips de tus fuentes, los aprueba, los programa y los publica solo en todas las páginas que elijas de tus cuentas conectadas. Varios proyectos, un solo sistema.
       </p>
       {err && <div className="banner">{err}</div>}
-      {note && <div className="card" style={{ borderColor: "var(--cyan2)", color: "var(--cyan2)" }}>{note}</div>}
+      {note && <div className="card" style={{ borderColor: note.startsWith("Error") ? "#ef4444" : "var(--cyan2)", color: note.startsWith("Error") ? "#ef4444" : "var(--cyan2)" }}>{note}</div>}
 
       <div className="card" style={{ display: "flex", justifyContent: "space-between", gap: 14, flexWrap: "wrap", alignItems: "center" }}>
         <div>

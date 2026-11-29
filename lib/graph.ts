@@ -14,6 +14,7 @@ export function appUrl(origenPeticion?: string): string {
 
 // App ID / Secret de Facebook (servidor). Se limpian para que un espacio o salto de línea
 // pegado por error en Vercel no haga que el login falle con "token de otra app".
-export const fbAppId = () => limpiarEnv(process.env.FB_APP_ID);
+// Algunos despliegues solo tenían la variable pública; el login de Instagram debe encontrarla igual.
+export const fbAppId = () => limpiarEnv(process.env.FB_APP_ID) || limpiarEnv(process.env.NEXT_PUBLIC_FB_APP_ID);
 export const fbAppSecret = () => limpiarEnv(process.env.FB_APP_SECRET);
 
