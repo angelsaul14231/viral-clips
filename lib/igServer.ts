@@ -42,6 +42,10 @@ async function llamar(url: string, init?: RequestInit): Promise<any> {
   } catch {
     throw new IgError(`Respuesta no válida de Instagram (HTTP ${res.status})`, undefined, res.status >= 500);
   }
+  if (data?.error_type || data?.error_message) {
+    const codigo = typeof data.code === "number" ? data.code : undefined;
+    throw new IgError(`${data.error_message || "Error de Instagram"} (código ${codigo ?? "?"})`, codigo, false);
+  }
   if (data?.error) {
     const e = data.error;
     const codigo = typeof e.code === "number" ? e.code : undefined;
@@ -74,7 +78,7 @@ export async function tokenLargoInstagram(codeToken: string, appSecret: string):
 /** Renueva un token de Instagram que está por vencer (no necesita secret). */
 export async function renovarTokenIg(token: string): Promise<{ token: string; expiresAt: string | null }> {
   const j = await llamar(
-    `${IG_GRAPH.replace(/\/v[^/]+$/, "")}/access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(token)}`,
+    `${IG_GRAPH.replace(/\/v[^/]+$/, "")}/refresh_access_token?grant_type=ig_refresh_token&access_token=${encodeURIComponent(token)}`,
   );
   const nuevo = String(j?.access_token || token);
   return {

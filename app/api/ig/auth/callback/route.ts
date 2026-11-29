@@ -38,9 +38,18 @@ export async function GET(req: NextRequest) {
       }),
       signal: AbortSignal.timeout(30_000),
     });
-    const short: any = await shortRes.json();
-    if (short.error || !short.access_token) {
-      throw new Error(short?.error?.message || short?.error || "No se pudo obtener el token de Instagram");
+    const respuesta: any = await shortRes.json();
+    if (respuesta.error) {
+      throw new Error(respuesta?.error?.message || respuesta?.error || "No se pudo obtener el token de Instagram");
+    }
+    // Instagram Login responde { data: [{ access_token, user_id, permissions }] }.
+    const short = Array.isArray(respuesta?.data) ? respuesta.data[0] || {} : respuesta;
+    if (!short?.access_token) {
+      throw new Error("Instagram no devolvió el token de acceso");
+    }
+    const permisos = String(short.permissions || "");
+    if (permisos && !permisos.includes("instagram_business_content_publish")) {
+      throw new Error("Falta el permiso instagram_business_content_publish en la app de Meta");
     }
     const token = await tokenLargoInstagram(String(short.access_token), secret);
 
