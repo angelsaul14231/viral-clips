@@ -1157,7 +1157,10 @@ def sync_autopilot_queue_to_web(every=30):
             "scheduled_at": str(p.get("scheduled_at") or now()),
             "error": str(p["error"])[:300] if p.get("error") else None,
         } for p in posts]
+        # El flag `worker` además de la acción evita que el middleware/WAF de Vercel
+        # rechace el POST firmado como si viniera de la UI sin sesión.
         body = _json.dumps({
+            "worker": True,
             "action": "sync_queue",
             "queue": queue,
             "ack_advance": _apc["acked"],

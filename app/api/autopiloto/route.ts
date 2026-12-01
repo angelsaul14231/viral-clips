@@ -143,14 +143,9 @@ export async function POST(req: NextRequest) {
 
   const firmado = autorizadoWorker(raw, req.headers.get("x-autopiloto"));
 
-  // El worker solo pide la config: no cambia nada aquí.
-  if (firmado && b.worker === true) {
-    const cfg = await leerConfig();
-    if (cfg.error) return NextResponse.json({ ok: false, error: cfg.error }, { status: 500 });
-    return NextResponse.json({ ok: true, config: cfg.data });
-  }
-
   // El worker sube su cola y recoge los "Publicar ahora" de la UI (misma firma, sin cookie).
+  // Va ANTES de la lectura de config: el worker marca estos POST con `worker: true` para
+  // que Vercel no los confunda con llamadas de la UI, así que hay que revisar la acción primero.
   if (firmado && b.action === "sync_queue") {
     const { data: actual, error: lectura } = await datosCrudos();
     if (lectura) return NextResponse.json({ error: lectura }, { status: 500 });
@@ -169,6 +164,13 @@ export async function POST(req: NextRequest) {
     const error = await guardar(siguiente);
     if (error) return NextResponse.json({ error }, { status: 500 });
     return NextResponse.json({ ok: true, advance, ig: { publicados: ig.historial.filter((x) => x.ok).length, pendientes: ig.pendientes.length } });
+  }
+
+  // El worker solo pide la config: no cambia nada aquí.
+  if (firmado && b.worker === true) {
+    const cfg = await leerConfig();
+    if (cfg.error) return NextResponse.json({ ok: false, error: cfg.error }, { status: 500 });
+    return NextResponse.json({ ok: true, config: cfg.data });
   }
 
   if (!firmado && !(await esUsuario(req))) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
