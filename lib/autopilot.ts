@@ -152,13 +152,15 @@ export async function projects(): Promise<Project[]> {
       .order("creado_en", { ascending: false });
     if (r.error) {
       const again = await supabaseAdmin.from("cuentas_fb").select("id,nombre,token_encriptado").order("creado_en", { ascending: false });
-      if (again.error) return [];
+      if (again.error) {
+        return [{ id: -1, nombre: "Cuentas de Facebook", paginas: [], error: `No se pudo leer cuentas_fb: ${again.error.message}` }];
+      }
       data = again.data ?? [];
     } else {
       data = r.data ?? [];
     }
-  } catch {
-    return [];
+  } catch (e: any) {
+    return [{ id: -1, nombre: "Cuentas de Facebook", paginas: [], error: `No se pudo leer cuentas_fb: ${e?.message || e}` }];
   }
 
   return Promise.all(
@@ -176,14 +178,19 @@ export async function projects(): Promise<Project[]> {
         );
         const j: any = await res.json();
         if (j?.error) {
-          out.error = j.error.message || "Facebook rechazó el token";
+          out.error = Number(j.error.code) === 190
+            ? "Token vencido: reconecta y guarda la cuenta en /facebook"
+            : (j.error.message || "Facebook rechazó el token");
           return out;
         }
         out.paginas = (j.data || [])
           .filter((p: any) => /^\d+$/.test(String(p.id)))
           .map((p: any) => ({ id: String(p.id), name: String(p.name || p.id) }));
       } catch (e: any) {
-        out.error = e?.message?.slice(0, 120) || "No se pudieron leer las páginas";
+        const m = String(e?.message || e);
+        out.error = /authenticate|Unsupported state|bad decrypt|tag/i.test(m)
+          ? "La cuenta se guardó con otra ENCRYPTION_KEY. Vuelve a conectar y guardar en /facebook."
+          : (m.slice(0, 160) || "No se pudieron leer las páginas");
       }
       return out;
     }),

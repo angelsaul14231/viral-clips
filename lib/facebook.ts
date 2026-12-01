@@ -84,6 +84,15 @@ export async function obtenerPaginas(userToken: string): Promise<FacebookPage[]>
   return data.data || [];
 }
 
+/** Nombre e ID de la persona que inició sesión. Se usa para guardar la cuenta del piloto. */
+export async function obtenerPerfil(userToken: string): Promise<{ id: string; name: string }> {
+  const url = `${GRAPH_BASE}/me?fields=id,name&access_token=${encodeURIComponent(userToken)}`;
+  const res = await fetch(url);
+  const data = await res.json();
+  if (data.error) throw new Error(data.error.message || "No se pudo leer el perfil de Facebook");
+  return { id: String(data.id || ""), name: String(data.name || "Mi cuenta") };
+}
+
 /**
  * Publica contenido en una página, reportando progreso de subida (0-100).
  * Usa XMLHttpRequest porque fetch no expone progreso de "upload" de forma

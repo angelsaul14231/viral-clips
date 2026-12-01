@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import {
   obtenerPaginas,
+  obtenerPerfil,
   publicarContenido,
   getLoginUrl,
   FacebookPage,
@@ -84,6 +85,7 @@ export default function Home() {
   const [tabActivo, setTabActivo] = useState<Seccion>("inicio");
   const [modoOscuro, setModoOscuro] = useState(false);
   const [previewAbierto, setPreviewAbierto] = useState(false);
+  const autoGuardada = useRef(false);
 
   const theme = modoOscuro ? THEME_DARK : THEME_LIGHT;
 
@@ -126,6 +128,7 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    autoGuardada.current = false;
     if (token) cargarPaginas(token);
   }, [token]);
 
@@ -135,12 +138,37 @@ export default function Home() {
     localStorage.setItem("modo_oscuro", String(nuevo));
   }
 
+  async function guardarCuentaParaPiloto(t: string): Promise<boolean> {
+    try {
+      const perfil = await obtenerPerfil(t);
+      const r = await fetch("/api/fb/accounts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nombre: perfil.name || "Mi cuenta", userToken: t }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j?.error || "No se pudo guardar la cuenta");
+      toast.success("Cuenta guardada para el piloto automático");
+      return true;
+    } catch (e: any) {
+      toast.error(`El piloto no podrá usar esta cuenta: ${e?.message || e}`);
+      return false;
+    }
+  }
+
   async function cargarPaginas(t: string) {
     setCargandoPaginas(true);
     setError(null);
     try {
       const lista = await obtenerPaginas(t);
       setPaginas(lista);
+      // El piloto lee la cuenta guardada en la BD, no el token del navegador.
+      // La guardamos sola al conectar para que las páginas aparezcan sin pasos extra.
+      if (lista.length && !autoGuardada.current) {
+        autoGuardada.current = true;
+        const ok = await guardarCuentaParaPiloto(t);
+        if (!ok) autoGuardada.current = false;
+      }
     } catch (e: any) {
       setError(e.message);
       toast.error(e.message);

@@ -3,11 +3,15 @@ import crypto from "crypto";
 // ENCRYPTION_KEY debe ser un string hex de 64 caracteres (32 bytes).
 // Generar con: openssl rand -hex 32
 function getKey(): Buffer {
-  const hex = (process.env.ENCRYPTION_KEY || "").trim();
-  if (!hex || hex.length !== 64) {
-    throw new Error("ENCRYPTION_KEY debe ser un hex de 64 caracteres (32 bytes). Revisa tus variables de entorno.");
+  const raw = (process.env.ENCRYPTION_KEY || "").trim();
+  if (!raw) {
+    throw new Error("Falta ENCRYPTION_KEY en Vercel. Pon una clave larga (ideal: 64 caracteres hex).");
   }
-  return Buffer.from(hex, "hex");
+  // Formato recomendado: 64 caracteres hex = 32 bytes exactos.
+  if (/^[0-9a-f]{64}$/i.test(raw)) return Buffer.from(raw, "hex");
+  // Compatibilidad con claves viejas/cortas que ya estén puestas en Vercel:
+  // derivamos 32 bytes con SHA-256 en vez de romper el guardado de cuentas.
+  return crypto.createHash("sha256").update(raw, "utf8").digest();
 }
 
 export function encriptar(texto: string): string {

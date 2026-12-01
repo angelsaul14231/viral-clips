@@ -201,9 +201,14 @@ export default function Autopiloto() {
         </small>
       </div>
 
-      {!data?.projects?.length && (
+      {data && !data.projects?.length && (
         <div className="banner">
-          No hay cuentas de Facebook conectadas. Conecta tu cuenta en el menú <Link href="/facebook" style={{ color: "var(--cyan2)" }}>Facebook</Link> y vuelve aquí.
+          El piloto no ve cuentas guardadas. Entra a <Link href="/facebook" style={{ color: "var(--cyan2)" }}>Facebook</Link>, conecta tu cuenta y pulsa <b>Guardar</b> en “Cuentas conectadas”. El piloto usa la cuenta guardada, no la sesión del navegador.
+        </div>
+      )}
+      {data && !!data.projects?.length && !allPages.length && (
+        <div className="banner">
+          La cuenta está guardada, pero Facebook no devolvió páginas. Revisa que la app tenga el permiso <b>pages_show_list</b> y vuelve a conectar en <Link href="/facebook" style={{ color: "var(--cyan2)" }}>Facebook</Link>. Si arriba dice “Token vencido”, pulsa Reconectar.
         </div>
       )}
 
@@ -216,7 +221,15 @@ export default function Autopiloto() {
           <div key={p.id} className="card">
             <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
               <b>📁 {p.nombre}</b>
-              <small style={{ color: p.error ? "#ef4444" : "var(--muted)" }}>{p.error ?? `${p.paginas.length} página(s)`}</small>
+              <small style={{ color: p.error ? "#ef4444" : "var(--muted)" }}>
+                {p.error ? (
+                  <>
+                    {p.error} · <Link href="/facebook" style={{ color: "var(--cyan2)" }}>Reconectar</Link>
+                  </>
+                ) : (
+                  `${p.paginas.length} página(s)`
+                )}
+              </small>
             </div>
             <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
               {p.paginas.map((page) => (
