@@ -17,9 +17,10 @@ const dec = new TextDecoder();
 
 function secreto(): string {
   const s = process.env.SESSION_SECRET || process.env.ENCRYPTION_KEY;
-  if (!s || s.length < 32) {
-    throw new Error("Falta SESSION_SECRET (o ENCRYPTION_KEY) de al menos 32 caracteres.");
+  if (!s) {
+    throw new Error("Falta SESSION_SECRET (o ENCRYPTION_KEY) para firmar sesiones.");
   }
+  // Claves viejas/cortas siguen funcionando: no rompemos el login por eso.
   return s;
 }
 
