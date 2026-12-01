@@ -23,7 +23,7 @@ R2_REGION = os.environ.get("R2_REGION", "auto")  # Tigris usa 'auto'; Backblaze 
 
 # Web de ClipForge: el worker le pide el token de cada página de Facebook y publica por ella.
 # No es un secreto: es la URL del deploy (Vercel). Se puede cambiar sin tocar código.
-WEB_URL = (os.environ.get("WEB_URL") or "https://viral-clips-nine.vercel.app").strip().rstrip("/")
+WEB_URL = (os.environ.get("WEB_URL") or "https://viral-clips-amber.vercel.app").strip().rstrip("/")
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 

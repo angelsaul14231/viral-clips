@@ -165,7 +165,7 @@ select cron.schedule(
   '* * * * *',
   $$
   select net.http_get(
-    url := 'https://viral-clips-nine.vercel.app/api/cron',
+    url := 'https://viral-clips-amber.vercel.app/api/cron',
     headers := jsonb_build_object(
       'Authorization', 'Bearer ' || (
         select decrypted_secret from vault.decrypted_secrets
