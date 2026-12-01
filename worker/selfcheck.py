@@ -86,7 +86,9 @@ def run():
             mark = {"ok": "✓", "cupo": "⏳", "mala": "✗"}[state]
             print(f"  {mark} {name}: {detail}", flush=True)
         if not any(st in ("ok", "cupo") for _, st, _ in results):
-            fatal.append("Ninguna llave de IA funciona (mira la lista de arriba). Corrige al menos una en worker/.env.")
+            # El directo, la cola y la publicación NO dependen de la IA: si todas las llaves
+            # fallan (401/404), el worker sigue vivo y usa títulos/captions de reserva.
+            warn.append("Ninguna llave de IA funciona ahora; el worker sigue activo con textos de reserva.")
         elif sum(1 for _, st, _ in results if st == "ok") == 1:
             warn.append("Solo 1 proveedor de IA funciona: si se queda sin cupo no habrá a quién cambiar. Agrega otra llave (ver .env.example).")
 

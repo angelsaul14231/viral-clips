@@ -23,6 +23,7 @@ export async function middleware(req: NextRequest) {
     "/api/logout",
     "/api/cron",
     "/api/fb/cron",
+    "/api/fb/health",   // monitor de disponibilidad: pública y mínima, sin datos sensibles
     "/api/fb/admin/login",
     "/api/ig/auth/callback", // valida el state con su propia cookie; no necesita la sesión de la app
   ];
