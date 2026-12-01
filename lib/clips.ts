@@ -24,20 +24,21 @@ type Row = {
   viral_status?: Clip["viralStatus"] | null;
   thumb_b_path?: string | null;
   thumb_choice?: "a" | "b" | null;
+  formats?: Record<string, { path?: string; label?: string; url?: string | null; downloadUrl?: string | null }> | null;
 };
 
 const COLS = "id,title,start_sec,end_sec,viral_score,reason,storage_path,size_bytes";
 
-/** Clips (más nuevos primero) con URLs firmadas para ver y descargar. sourceId opcional. */
+/** Clips (m├ís nuevos primero) con URLs firmadas para ver y descargar. sourceId opcional. */
 export async function loadClips(db: SupabaseClient, sourceId?: string): Promise<Clip[]> {
   const q = (cols: string) => {
     const base = db.from("clips").select(cols);
     return (sourceId ? base.eq("source_id", sourceId) : base).order("created_at", { ascending: false }).limit(200);
   };
-  // Prueba con todas las columnas nuevas y va quitando las que aún no existan (migraciones 0004 / 0005 / 0007 sin correr)
+  // Prueba con todas las columnas nuevas y va quitando las que a├║n no existan (migraciones 0004 / 0005 / 0007 sin correr)
   let data: unknown[] | null = null;
   let error: { message: string } | null = null;
-  for (const extra of [",is_public,description,hashtags,pack,thumb_path,scheduled_at,publish_status,publish_error,viral,viral_status,thumb_b_path,thumb_choice", ",is_public,description,hashtags,pack,thumb_path,scheduled_at,publish_status,publish_error,viral,viral_status,thumb_b_path", ",is_public,description,hashtags,pack,thumb_path,scheduled_at,publish_status,publish_error", ",is_public,description,hashtags", ",is_public", ""]) {
+  for (const extra of [",is_public,description,hashtags,pack,thumb_path,scheduled_at,publish_status,publish_error,viral,viral_status,thumb_b_path,thumb_choice,formats", ",is_public,description,hashtags,pack,thumb_path,scheduled_at,publish_status,publish_error,viral,viral_status,thumb_b_path,formats", ",is_public,description,hashtags,pack,thumb_path,scheduled_at,publish_status,publish_error,formats", ",is_public,description,hashtags,pack,thumb_path,scheduled_at,publish_status,publish_error", ",is_public,description,hashtags", ",is_public", ""]) {
     const r = await q(COLS + extra);
     data = r.data as unknown[] | null;
     error = r.error;
@@ -46,7 +47,10 @@ export async function loadClips(db: SupabaseClient, sourceId?: string): Promise<
   if (error) throw new Error(error.message);
 
   const rows = (data ?? []) as unknown as Row[];
-  const paths = rows.flatMap((r) => [r.storage_path, r.thumb_path, r.thumb_b_path]).filter((p): p is string => !!p);
+  const paths = Array.from(new Set(rows.flatMap((r) => [
+    r.storage_path, r.thumb_path, r.thumb_b_path,
+    ...Object.values(r.formats || {}).map((f) => f?.path),
+  ]).filter((p): p is string => !!p)));
   const play = new Map<string, string>();
   const dl = new Map<string, string>();
   if (paths.length) {
@@ -86,10 +90,15 @@ export async function loadClips(db: SupabaseClient, sourceId?: string): Promise<
     thumbChoice: r.thumb_choice === "b" ? "b" : "a",
     videoUrl: r.storage_path ? play.get(r.storage_path) : undefined,
     downloadUrl: r.storage_path ? dl.get(r.storage_path) : undefined,
+    formats: Object.fromEntries(Object.entries(r.formats || {}).map(([kind, f]) => [kind, {
+      ...f,
+      url: f?.path ? play.get(f.path) ?? undefined : undefined,
+      downloadUrl: f?.path ? dl.get(f.path) ?? undefined : undefined,
+    }])),
   }));
 }
 
-/** true si el worker dio señales de vida en los últimos 45 s. */
+/** true si el worker dio se├▒ales de vida en los ├║ltimos 45 s. */
 export async function workerOnline(db: SupabaseClient): Promise<boolean> {
   const { data } = await db.from("worker_status").select("seen_at").eq("id", 1).maybeSingle();
   if (!data) return false;

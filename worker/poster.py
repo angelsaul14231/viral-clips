@@ -28,13 +28,11 @@ def fb_page_of(network):
 
 
 def caption(clip, network):
-    """(título, texto) de ese clip para esa red."""
+    """(título, texto) de ese clip para esa red. Sin título clickbait: solo frase corta + hashtags."""
+    frase = packager.short_phrase(clip)
     if network == "youtube":
-        p = ((clip.get("pack") or {}).get("shorts") or {}) if isinstance(clip.get("pack"), dict) else {}
-        title = p.get("title") or clip.get("title") or "Clip"
-        body = packager.caption_for(clip, "shorts")
-        return title, body
-    return clip.get("title") or "", packager.caption_for(clip, "reels")
+        return frase[:90] or "Clip", packager.caption_for(clip, "shorts")
+    return "", packager.caption_for(clip, "reels")
 
 
 def _cover_url(clip, db):
@@ -139,6 +137,12 @@ def tick(db=None, **pubs):
     """Publica los posts vencidos. Devuelve cuántos salieron."""
     if db is None:
         import db as db
+    # Rescate periódico: si el worker murió justo después del claim, el post
+    # quedaba en 'publishing' para siempre y nunca volvía a aparecer en due_posts.
+    try:
+        db.recover_stale_posts()
+    except Exception:  # noqa: BLE001
+        pass
     done = 0
     for post in db.due_posts(5):
         if not db.claim_post(post["id"]):
@@ -148,13 +152,27 @@ def tick(db=None, **pubs):
             if not clip:
                 raise RuntimeError("el clip ya no existe")
             ext = publish_post(post, clip, db, **pubs)
+        except Exception as e:  # noqa: BLE001
+            try:
+                db.update_post(post["id"], status="error", error=str(e)[:300])
+            except Exception:  # noqa: BLE001
+                pass
+            print(f"  No pude publicar en {post['network']} ({type(e).__name__}: {str(e)[:140]})", flush=True)
+            continue
+
+        # Ya salió en la red. Un fallo al escribir el estado NO debe permitir un
+        # reintento: marcar 'error' aquí provocaría publicar dos veces.
+        try:
             db.update_post(post["id"], status="published", external_id=str(ext), error=None,
                            published_at=datetime.now(timezone.utc).isoformat())
             done += 1
+            notify = getattr(db, "notify", None)
+            if notify:
+                notify(clip.get("user_id"), f"Publicado en {post['network']}", clip.get("title") or "Clip",
+                       url=f"/editor/{post['clip_id']}", tipo="publicacion", clip_id=post["clip_id"])
             print(f"  Publicado en {post['network']}: «{(clip or {}).get('title')}»", flush=True)
         except Exception as e:  # noqa: BLE001
-            db.update_post(post["id"], status="error", error=str(e)[:300])
-            print(f"  No pude publicar en {post['network']} ({type(e).__name__}: {str(e)[:140]})", flush=True)
+            print(f"  Publicado en {post['network']} pero NO confirmado en BD ({type(e).__name__}: {str(e)[:100]})", flush=True)
     return done
 
 

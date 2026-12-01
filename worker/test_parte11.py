@@ -48,7 +48,7 @@ lifecycle.touch()
 
 
 def hc():
-    return subprocess.run([sys.executable, "healthcheck.py"], env={**os.environ}, capture_output=True).returncode
+    return subprocess.run([sys.executable, str(Path(__file__).with_name("healthcheck.py"))], env={**os.environ}, capture_output=True).returncode
 
 
 check("healthcheck sano = 0", hc() == 0)

@@ -68,6 +68,9 @@ LLM_PROVIDER = os.environ.get("LLM_PROVIDER") or ("anthropic" if ANTHROPIC_API_K
 # Transcripción: si hay GROQ_API_KEY se usa la nube (rápido); si no, faster-whisper local.
 WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "small")
 LANGUAGE = os.environ.get("LANGUAGE", "es")
+# Una llave de Groq rechazada (401) se descarta un rato, no para siempre: permite
+# rotar llaves en caliente sin reiniciar el contenedor.
+GROQ_BAD_KEY_TTL_MIN = max(5, int(os.environ.get("GROQ_BAD_KEY_TTL_MIN") or 60))
 
 # "crop" = el video llena TODA la pantalla vertical 9:16 (por defecto); "blur" = video chico centrado con fondo difuminado
 CLIP_LAYOUT = (os.environ.get("CLIP_LAYOUT") or "crop").strip().lower()
@@ -224,6 +227,11 @@ HF_TOKEN = os.environ.get("HF_TOKEN", "").strip()
 
 # --- Modo Original (Facebook premia aporte propio; ver original.py) ---
 ORIGINAL_MODE = (os.environ.get("ORIGINAL_MODE") or "1").strip().lower() not in ("0", "false", "no", "off")
+# Apertura 2.0: el video real manda desde el cuadro 0; la voz entra después y bajita.
+ORIGINAL_HOOK_SEC = min(6.0, max(1.0, float(os.environ.get("ORIGINAL_HOOK_SEC") or 2.6)))
+ORIGINAL_VOICE_DELAY_MS = min(3000, max(0, int(float(os.environ.get("ORIGINAL_VOICE_DELAY_MS") or 900))))
+ORIGINAL_VOICE_VOLUME = min(1.0, max(0.0, float(os.environ.get("ORIGINAL_VOICE_VOLUME") or 0.55)))
+ORIGINAL_CONTEXT_TEXT = (os.environ.get("ORIGINAL_CONTEXT_TEXT") or "0").strip().lower() in ("1", "true", "yes", "on")
 SHOW_NAME = os.environ.get("SHOW_NAME", "La Casa de Alofoke 3")
 PAGE_NAME = os.environ.get("PAGE_NAME", "Tu página")
 CREDIT_LINE = os.environ.get("CREDIT_LINE", "Contenido de La Casa de Alofoke, usado con permiso de Alofoke.")
@@ -402,6 +410,11 @@ QUEUE_CLIP_DAYS = int(os.environ.get("QUEUE_CLIP_DAYS") or 3)              # sol
 POSTER_SECONDS = int(os.environ.get("POSTER_SECONDS") or 30)               # cada cuánto revisa si hay algo que publicar
 AUTOQUEUE_TICK_SECONDS = int(os.environ.get("AUTOQUEUE_TICK_SECONDS") or 60)  # cada cuánto arma la cola el piloto (antes 2 min)
 AUTOPILOT_FRESH_MIN = int(os.environ.get("AUTOPILOT_FRESH_MIN") or 20)      # clip nuevo = publicar ya, sin esperar la "mejor hora"
+AUTOPILOT_GAP_MIN = max(15, int(os.environ.get("AUTOPILOT_GAP_MIN") or 60))  # 1 clip por hora por página: no comerse el alcance
+# El piloto solo auto-aprueba lo que no revisó una persona desde 90; por debajo, revisión humana.
+AUTOPILOT_MIN_UNREVIEWED = min(100, max(1, int(os.environ.get("AUTOPILOT_MIN_UNREVIEWED") or 90)))
+DEDUPE_OVERLAP = min(0.9, max(0.1, float(os.environ.get("DEDUPE_OVERLAP") or 0.35)))  # mismo momento = traslape de ventanas
+DEDUPE_OVERLAP_MIN_SEC = max(0, float(os.environ.get("DEDUPE_OVERLAP_MIN_SEC") or 10))
 # Instagram Reels (Graph API): cuenta Business/Creator enlazada a tu página. El token de la página sirve.
 IG_USER_ID = os.environ.get("IG_USER_ID", "").strip()
 IG_TOKEN = (os.environ.get("IG_TOKEN") or os.environ.get("FB_PAGE_TOKEN") or "").strip()

@@ -26,6 +26,7 @@ export type Clip = {
   viralStatus?: "pending" | "ready" | "review" | "rejected" | "approved";
   thumbBUrl?: string;
   thumbChoice?: "a" | "b";
+  formats?: Record<string, { path?: string; label?: string; url?: string; downloadUrl?: string; size_bytes?: number }>;
 };
 
 export type Viral = {

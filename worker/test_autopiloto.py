@@ -151,12 +151,16 @@ class ClipsQ:
         if getattr(self, "name", "clips") == "posts" or self.updated is not None:
             return types.SimpleNamespace(data=[])
         return types.SimpleNamespace(data=[
-            {"id": "clip1", "viral_status": "ready", "publish_status": None, "storage_path": "x/y.mp4"},
-            {"id": "clip2", "viral_status": "ready", "publish_status": None, "storage_path": "x/z.mp4"},
+            {"id": "clip1", "viral_status": "ready", "publish_status": None, "storage_path": "x/y.mp4",
+             "viral_score": 92},
+            {"id": "clip2", "viral_status": "approved", "publish_status": None, "storage_path": "x/z.mp4",
+             "viral_score": 80},
             {"id": "clip3", "viral_status": "review", "publish_status": None, "storage_path": "x/a.mp4",
              "viral": {"score": 78, "risks": []}},
             {"id": "clip4", "viral_status": "review", "publish_status": None, "storage_path": "x/b.mp4",
              "viral": {"score": 95, "risks": ["acusación grave"]}},
+            {"id": "clip5", "viral_status": "ready", "publish_status": None, "storage_path": "x/c.mp4",
+             "viral_score": 85},
         ])
 
 
@@ -164,19 +168,25 @@ q = ClipsQ()
 db.sb = q
 db.require_approval = lambda: True
 rows = db.clips_ready_for_autopilot(["123"], 5, auto_approve=True)
-check("aprobación automática en el piloto", q.updated == {"viral_status": "approved"} and len(rows) == 3)
+check("aprobación automática en el piloto", q.updated == {"viral_status": "approved"} and len(rows) == 2)
 check("un review con riesgo se queda para revisión humana", all(r["id"] != "clip4" for r in rows))
 
 
-# ---- clip recién subido: sale ya, con 45 s entre páginas
+# ---- clip recién subido: sale ya, con 1 hora entre páginas
 from datetime import datetime, timezone
 
 _t0 = datetime(2026, 11, 28, 15, 0, tzinfo=timezone.utc)
 _plan = autoqueue.plan([{"id": "fresco", "viral_score": 80}], {}, ["facebook:111", "facebook:222"], now=_t0, fresh=True)
-check("clip fresco se publica en 1-2 minutos", len(_plan) == 2 and all(
-    0 < (datetime.fromisoformat(p["scheduled_at"]) - _t0).total_seconds() <= 120 for p in _plan))
-check("45 s entre páginas del mismo clip", abs(
-    (datetime.fromisoformat(_plan[1]["scheduled_at"]) - datetime.fromisoformat(_plan[0]["scheduled_at"])).total_seconds()) == 45)
+check("clip fresco se publica en 1-2 minutos", len(_plan) == 2 and
+      0 < (datetime.fromisoformat(_plan[0]["scheduled_at"]) - _t0).total_seconds() <= 120)
+check("1 hora entre páginas del mismo clip", abs(
+    (datetime.fromisoformat(_plan[1]["scheduled_at"]) - datetime.fromisoformat(_plan[0]["scheduled_at"])).total_seconds()) == config.AUTOPILOT_GAP_MIN * 60)
+
+# Regresión: Supabase devuelve las fechas ocupadas como TEXTO ISO, no como datetime.
+_taken_txt = {"facebook:111": [(datetime(2026, 11, 28, 15, 0, tzinfo=timezone.utc)).isoformat()]}
+_plan_txt = autoqueue.plan([{"id": "fresco", "viral_score": 80}], _taken_txt, ["facebook:111"], now=_t0, fresh=True)
+check("fresh acepta fechas ISO de Supabase", len(_plan_txt) == 1 and
+      (datetime.fromisoformat(_plan_txt[0]["scheduled_at"]) - _t0).total_seconds() >= config.AUTOPILOT_GAP_MIN * 60)
 
 
 # ---- publicación por página: la web recibe el id de página y firma con R2/Tigris

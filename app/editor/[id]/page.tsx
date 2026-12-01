@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import Link from "next/link";
+import { downloadCaptions } from "@/lib/captions";
 
 type EditorClip = {
   id: string;
@@ -23,19 +24,20 @@ type EditorClip = {
   publish_status?: "scheduled" | "published" | "error" | null;
   viral?: { hook_score?: number; thumb_text?: string } | null;
   captions?: Word[] | string | null;
+  formats?: Record<string, { path?: string; label?: string; url?: string; downloadUrl?: string }> | null;
 };
 
 type Tab = "recorte" | "transcripcion" | "encuadre" | "texto" | "miniatura" | "publicar";
 type Word = { w?: string; start?: number; end?: number; spk?: number };
 
 const LAYOUTS = [
-  { id: "crop", icon: "▣", label: "Vertical", hint: "Llena la pantalla 9:16" },
-  { id: "casa", icon: "🏠", label: "La Casa", hint: "Cara grande arriba, fondo difuminado abajo" },
-  { id: "split", icon: "◫", label: "Split", hint: "Original arriba, recorte abajo" },
-  { id: "split_eq", icon: "◧", label: "Split 50/50", hint: "Dos mitades iguales" },
-  { id: "split_game", icon: "◪", label: "Gaming", hint: "Cara + pantalla de juego" },
-  { id: "blur", icon: "▤", label: "Difuminado", hint: "Fondo borroso, centro limpio" },
-  { id: "duo", icon: "◱", label: "Dúo", hint: "Dos caras lado a lado" },
+  { id: "crop", icon: "Γûú", label: "Vertical", hint: "Llena la pantalla 9:16" },
+  { id: "casa", icon: "≡ƒÅá", label: "La Casa", hint: "Cara grande arriba, fondo difuminado abajo" },
+  { id: "split", icon: "Γù½", label: "Split", hint: "Original arriba, recorte abajo" },
+  { id: "split_eq", icon: "Γùº", label: "Split 50/50", hint: "Dos mitades iguales" },
+  { id: "split_game", icon: "Γù¬", label: "Gaming", hint: "Cara + pantalla de juego" },
+  { id: "blur", icon: "Γûñ", label: "Difuminado", hint: "Fondo borroso, centro limpio" },
+  { id: "duo", icon: "Γù▒", label: "D├║o", hint: "Dos caras lado a lado" },
 ];
 const STYLES = ["rojo", "blanco", "negro", "amarillo", "centro", "arriba"];
 const fmt = (s: number) => {
@@ -70,6 +72,7 @@ export default function EditorPage({ params }: { params: { id: string } }) {
   const [pubStatus, setPubStatus] = useState<string>("pending");
   const [quality, setQuality] = useState("1080p");
   const [narrate, setNarrate] = useState(false);
+  const [formatBusy, setFormatBusy] = useState<string | null>(null);
   const [drag, setDrag] = useState<"start" | "end" | null>(null);
   const video = useRef<HTMLVideoElement | null>(null);
   const timeline = useRef<HTMLDivElement | null>(null);
@@ -99,13 +102,13 @@ export default function EditorPage({ params }: { params: { id: string } }) {
         if (c.videoUrl) setError("");
         else setError("Este clip no tiene archivo de video. Espera a que el worker lo termine.");
       } catch (e: any) {
-        if (alive) setError(e?.message || "Error de conexión");
+        if (alive) setError(e?.message || "Error de conexi├│n");
       }
     })();
     return () => { alive = false; };
   }, [params.id]);
 
-  /** Actualiza solo los datos del clip (miniaturas, estados) sin tocar lo que estás editando. */
+  /** Actualiza solo los datos del clip (miniaturas, estados) sin tocar lo que est├ís editando. */
   const refresh = useCallback(async () => {
     try {
       const r = await fetch(`/api/clips/${params.id}`, { cache: "no-store" });
@@ -116,8 +119,28 @@ export default function EditorPage({ params }: { params: { id: string } }) {
       setThumbChoice(c.thumb_choice ?? null);
       setPubStatus(c.viral_status || c.publish_status || "pending");
       setWhen(c.scheduled_at ? String(c.scheduled_at).slice(0, 16) : "");
-    } catch { /* silencioso: el editor sigue funcionando con lo que ya tenía */ }
+    } catch { /* silencioso: el editor sigue funcionando con lo que ya ten├¡a */ }
   }, [params.id]);
+
+  async function requestFormat(kind: "square" | "wide") {
+    setFormatBusy(kind);
+    try {
+      const r = await fetch(`/api/clips/${params.id}/formats`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ format: kind }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || "No se pudo pedir el formato");
+      setNote({ ok: true, text: `${kind === "square" ? "1:1" : "16:9"} en cola. Se actualiza solo cuando el worker termine.` });
+      for (let i = 0; i < 12; i++) {
+        await new Promise((res) => setTimeout(res, 5000));
+        await refresh();
+      }
+    } catch (e: any) {
+      setNote({ ok: false, text: e?.message || "No se pudo pedir el formato" });
+    } finally {
+      setFormatBusy(null);
+    }
+  }
 
   const seek = useCallback((t: number) => {
     const v = video.current;
@@ -172,7 +195,7 @@ export default function EditorPage({ params }: { params: { id: string } }) {
   function applyLength(sec: number) {
     const s = start;
     const e = Math.min(duration, s + sec);
-    if (e - s < 5) { setNote({ ok: false, text: "El inicio está muy al final del video para ese largo" }); return; }
+    if (e - s < 5) { setNote({ ok: false, text: "El inicio est├í muy al final del video para ese largo" }); return; }
     setEnd(e);
     seek(e - 0.1);
   }
@@ -203,14 +226,14 @@ export default function EditorPage({ params }: { params: { id: string } }) {
       if (!r.ok) { setNote({ ok: false, text: j.error || "No se pudo guardar" }); return false; }
       return true;
     } catch {
-      setNote({ ok: false, text: "Sin conexión con el servidor" });
+      setNote({ ok: false, text: "Sin conexi├│n con el servidor" });
       return false;
     }
   }
 
   async function saveMeta(silent = false): Promise<boolean> {
     if (!clip) return false;
-    if (title.trim().length < 3) { setNote({ ok: false, text: "El título necesita al menos 3 letras" }); return false; }
+    if (title.trim().length < 3) { setNote({ ok: false, text: "El t├¡tulo necesita al menos 3 letras" }); return false; }
     const ok = await postViral({
       action: "edit", id: clip.id, title, description,
       hashtags: tags.split(/\s+/).filter(Boolean), hook,
@@ -235,12 +258,12 @@ export default function EditorPage({ params }: { params: { id: string } }) {
     setBusy(true); setNote(null);
     if (metaDirty && !(await saveMeta(true))) { setBusy(false); return; }
     if (clip.sourceKind === "live") {
-      setNote({ ok: true, text: "Texto guardado. Los clips de directo no se pueden renderizar otra vez (el directo ya pasó)." });
+      setNote({ ok: true, text: "Texto guardado. Los clips de directo no se pueden renderizar otra vez (el directo ya pas├│)." });
       setBusy(false);
       return;
     }
     if (!clip.videoUrl) {
-      setNote({ ok: false, text: "Este clip todavía no tiene video. Espera a que el worker lo termine." });
+      setNote({ ok: false, text: "Este clip todav├¡a no tiene video. Espera a que el worker lo termine." });
       setBusy(false);
       return;
     }
@@ -255,7 +278,7 @@ export default function EditorPage({ params }: { params: { id: string } }) {
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || "No se pudo pedir el render");
       setSaved({ title, description, tags, hook, layout, start, end });
-      setNote({ ok: true, text: "En cola. El worker está renderizando la nueva versión con tus cambios." });
+      setNote({ ok: true, text: "En cola. El worker est├í renderizando la nueva versi├│n con tus cambios." });
     } catch (e: any) {
       setNote({ ok: false, text: e?.message || "Error inesperado" });
     }
@@ -291,7 +314,7 @@ export default function EditorPage({ params }: { params: { id: string } }) {
   async function viralAction(action: "approve" | "reject" | "reopen") {
     if (!clip) return;
     setBusy(true); setNote(null);
-    const labels = { approve: "aprobado", reject: "descartado", reopen: "en revisión" };
+    const labels = { approve: "aprobado", reject: "descartado", reopen: "en revisi├│n" };
     if (await postViral({ action, id: clip.id })) {
       setNote({ ok: true, text: `Clip ${labels[action]}.` });
       await refresh();
@@ -309,7 +332,7 @@ export default function EditorPage({ params }: { params: { id: string } }) {
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || "No se pudo programar");
-      setNote({ ok: true, text: iso ? "Publicación programada." : "Programación cancelada." });
+      setNote({ ok: true, text: iso ? "Publicaci├│n programada." : "Programaci├│n cancelada." });
       await refresh();
     } catch (e: any) {
       setNote({ ok: false, text: e?.message || "Error inesperado" });
@@ -342,10 +365,10 @@ export default function EditorPage({ params }: { params: { id: string } }) {
   if (error && !clip) return (
     <div className="page"><div className="card">
       <h2>No se pudo abrir el editor</h2><p style={{ color: "var(--muted)" }}>{error}</p>
-      <Link className="btn ghost sm" href="/biblioteca">← Volver a la biblioteca</Link>
+      <Link className="btn ghost sm" href="/biblioteca">ΓåÉ Volver a la biblioteca</Link>
     </div></div>
   );
-  if (!clip) return <div className="page"><p style={{ color: "var(--muted)" }}>Cargando editor…</p></div>;
+  if (!clip) return <div className="page"><p style={{ color: "var(--muted)" }}>Cargando editorΓÇª</p></div>;
 
   const len = Math.max(0, end - start);
   const disabledRender = clip.sourceKind === "live" || !clip.videoUrl;
@@ -353,22 +376,36 @@ export default function EditorPage({ params }: { params: { id: string } }) {
   return (
     <div className="page" style={{ maxWidth: 1440 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginBottom: 18 }}>
-        <Link className="btn ghost sm" href="/biblioteca">← Biblioteca</Link>
+        <Link className="btn ghost sm" href="/biblioteca">ΓåÉ Biblioteca</Link>
         <div style={{ minWidth: 220, flex: 1 }}>
           <h1 style={{ fontSize: 22, margin: 0 }}>Editor de clip</h1>
           <p style={{ color: "var(--muted)", margin: "2px 0 0", fontSize: 13 }}>
-            {clip.sourceTitle || clip.title} · {fmt(len)} · {clip.viral_score ?? "—"}%
+            {clip.sourceTitle || clip.title} ┬╖ {fmt(len)} ┬╖ {clip.viral_score ?? "ΓÇö"}%
           </p>
         </div>
         <span className="pill ghost">{clip.sourceKind === "live" ? "Directo" : "Video"}</span>
         {(metaDirty || needsRender) && <span className="pill" style={{ fontSize: 11 }}>Cambios sin guardar</span>}
-        {clip.downloadUrl && <a className="btn ghost sm" href={clip.downloadUrl} target="_blank" rel="noreferrer">⬇ Descargar</a>}
-        <button className="btn ghost sm" disabled={busy || !metaDirty} onClick={saveDraft}>💾 Guardar borrador</button>
-        <button className="btn" disabled={busy || disabledRender || !needsRender} onClick={renderChanges}>{busy ? "Trabajando…" : "🎞 Renderizar cambios"}</button>
+        {clip.downloadUrl && <a className="btn ghost sm" href={clip.downloadUrl} target="_blank" rel="noreferrer">Γ¼ç Descargar</a>}
+        <button className="btn ghost sm" disabled={!Array.isArray(clip.captions) && typeof clip.captions !== "string"}
+          onClick={() => { if (!downloadCaptions(clip.captions, clip.title || "clip", "srt")) setNote({ ok: false, text: "Este clip no tiene transcripci├│n para exportar" }); }}
+          title="Descargar subt├¡tulos .srt">SRT</button>
+        <button className="btn ghost sm" disabled={!Array.isArray(clip.captions) && typeof clip.captions !== "string"}
+          onClick={() => { if (!downloadCaptions(clip.captions, clip.title || "clip", "vtt")) setNote({ ok: false, text: "Este clip no tiene transcripci├│n para exportar" }); }}
+          title="Descargar subt├¡tulos .vtt">VTT</button>
+        <button className="btn ghost sm" disabled={!clip.videoUrl || !!formatBusy} onClick={() => requestFormat("square")}>
+          {formatBusy === "square" ? "ΓÇª" : "Γù╗ 1:1"}
+        </button>
+        <button className="btn ghost sm" disabled={!clip.videoUrl || !!formatBusy} onClick={() => requestFormat("wide")}>
+          {formatBusy === "wide" ? "ΓÇª" : "Γû¡ 16:9"}
+        </button>
+        {clip.formats?.square?.downloadUrl && <a className="btn ghost sm" href={clip.formats.square.downloadUrl} target="_blank" rel="noreferrer">Γ¼ç 1:1</a>}
+        {clip.formats?.wide?.downloadUrl && <a className="btn ghost sm" href={clip.formats.wide.downloadUrl} target="_blank" rel="noreferrer">Γ¼ç 16:9</a>}
+        <button className="btn ghost sm" disabled={busy || !metaDirty} onClick={saveDraft}>≡ƒÆ╛ Guardar borrador</button>
+        <button className="btn" disabled={busy || disabledRender || !needsRender} onClick={renderChanges}>{busy ? "TrabajandoΓÇª" : "≡ƒÄ₧ Renderizar cambios"}</button>
       </div>
 
       {note && <div className="card" style={{ borderColor: note.ok ? "rgba(16,185,129,.5)" : "rgba(244,63,94,.5)", marginBottom: 14, padding: "10px 14px" }}>
-        <span style={{ color: note.ok ? "var(--emerald2)" : "var(--red2)" }}>{note.ok ? "✓" : "⚠"}</span> {note.text}
+        <span style={{ color: note.ok ? "var(--emerald2)" : "var(--red2)" }}>{note.ok ? "Γ£ô" : "ΓÜá"}</span> {note.text}
       </div>}
 
       <div className="editor-grid">
@@ -397,7 +434,7 @@ export default function EditorPage({ params }: { params: { id: string } }) {
                       <span style={{ background: "rgba(0,0,0,.55)", color: "#fff", fontWeight: 800, fontSize: "clamp(15px, 2.5vw, 26px)", padding: "6px 14px", borderRadius: 10, textShadow: "0 2px 8px #000" }}>{hook.slice(0, 70)}</span>
                     </div>}
                     <span style={{ position: "absolute", bottom: 8, left: 8, background: "rgba(0,0,0,.65)", color: "#fff", fontSize: 11, padding: "4px 8px", borderRadius: 6 }}>
-                      {LAYOUTS.find((l) => l.id === layout)?.label || "Vertical"} · vista previa
+                      {LAYOUTS.find((l) => l.id === layout)?.label || "Vertical"} ┬╖ vista previa
                     </span>
                   </div>
                 </div>
@@ -406,10 +443,10 @@ export default function EditorPage({ params }: { params: { id: string } }) {
 
             <div style={{ marginTop: 14 }}>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--muted)", marginBottom: 6 }}>
-                <span>Línea de tiempo · <b style={{ color: "var(--text)" }}>{fmt(current)}</b> / {fmt(duration)}</span>
-                <span>Selección: {fmt(start)} → {fmt(end)} ({fmt(len)})</span>
+                <span>L├¡nea de tiempo ┬╖ <b style={{ color: "var(--text)" }}>{fmt(current)}</b> / {fmt(duration)}</span>
+                <span>Selecci├│n: {fmt(start)} ΓåÆ {fmt(end)} ({fmt(len)})</span>
               </div>
-              <div ref={timeline} role="slider" tabIndex={0} aria-label="Línea de tiempo: arrastra para mover el inicio o el fin"
+              <div ref={timeline} role="slider" tabIndex={0} aria-label="L├¡nea de tiempo: arrastra para mover el inicio o el fin"
                 aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(current)}
                 onPointerDown={onTimelineDown}
                 onPointerMove={(e) => { if (drag) dragTo(e.clientX, drag); }}
@@ -426,11 +463,11 @@ export default function EditorPage({ params }: { params: { id: string } }) {
               </div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
                 {[15, 30, 45, 60].map((s) => <button key={s} className="btn ghost sm" onClick={() => applyLength(s)}>{s}s</button>)}
-                <button className="btn ghost sm" onClick={() => { setStartSafe(current); seek(current); }}>I · Marcar inicio</button>
-                <button className="btn ghost sm" onClick={() => { setEndSafe(current); seek(current); }}>O · Marcar fin</button>
-                <button className="btn ghost sm" onClick={togglePlay}>{playing ? "⏸ Pausa" : "▶ Reproducir"}</button>
+                <button className="btn ghost sm" onClick={() => { setStartSafe(current); seek(current); }}>I ┬╖ Marcar inicio</button>
+                <button className="btn ghost sm" onClick={() => { setEndSafe(current); seek(current); }}>O ┬╖ Marcar fin</button>
+                <button className="btn ghost sm" onClick={togglePlay}>{playing ? "ΓÅ╕ Pausa" : "Γû╢ Reproducir"}</button>
               </div>
-              <p style={{ color: "var(--muted2)", fontSize: 11, marginTop: 8 }}>Atajos: Espacio reproducir · I inicio · O fin · ←/→ mover 1s (Shift 5s)</p>
+              <p style={{ color: "var(--muted2)", fontSize: 11, marginTop: 8 }}>Atajos: Espacio reproducir ┬╖ I inicio ┬╖ O fin ┬╖ ΓåÉ/ΓåÆ mover 1s (Shift 5s)</p>
             </div>
           </div>
         </div>
@@ -439,7 +476,7 @@ export default function EditorPage({ params }: { params: { id: string } }) {
           <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginBottom: 16 }}>
             {(["recorte", "transcripcion", "encuadre", "texto", "miniatura", "publicar"] as Tab[]).map((t) => (
               <button key={t} className={`btn sm ${tab === t ? "" : "ghost"}`} onClick={() => setTab(t)}>
-                {t === "recorte" ? "✂ Recorte" : t === "transcripcion" ? "💬 Transcripción" : t === "encuadre" ? "▣ Encuadre" : t === "texto" ? "✎ Texto" : t === "miniatura" ? "🖼 Miniatura" : "🚀 Publicar"}
+                {t === "recorte" ? "Γ£é Recorte" : t === "transcripcion" ? "≡ƒÆ¼ Transcripci├│n" : t === "encuadre" ? "Γûú Encuadre" : t === "texto" ? "Γ£Ä Texto" : t === "miniatura" ? "≡ƒû╝ Miniatura" : "≡ƒÜÇ Publicar"}
               </button>
             ))}
           </div>
@@ -447,13 +484,13 @@ export default function EditorPage({ params }: { params: { id: string } }) {
           {tab === "recorte" && (
             <div>
               <h3 style={{ fontSize: 16 }}>Puntos de corte</h3>
-              <p style={{ color: "var(--muted)", fontSize: 13 }}>Arrastra los tiradores de la línea de tiempo o usa los atajos I/O. Después pulsa <b>Renderizar cambios</b>.</p>
+              <p style={{ color: "var(--muted)", fontSize: 13 }}>Arrastra los tiradores de la l├¡nea de tiempo o usa los atajos I/O. Despu├⌐s pulsa <b>Renderizar cambios</b>.</p>
               <div className="row" style={{ gridTemplateColumns: "repeat(2, 1fr)", marginTop: 14 }}>
                 <button className="btn ghost sm" onClick={() => seek(start)}>Ir al inicio</button>
                 <button className="btn ghost sm" onClick={() => seek(Math.max(0, end - 0.5))}>Ir al fin</button>
               </div>
               <div style={{ marginTop: 16, padding: 12, borderRadius: 10, background: "var(--glass)", border: "1px solid var(--glass-border)" }}>
-                <b style={{ fontSize: 13 }}>Duración final:</b> <span style={{ color: "var(--cyan2)" }}>{fmt(len)}</span>
+                <b style={{ fontSize: 13 }}>Duraci├│n final:</b> <span style={{ color: "var(--cyan2)" }}>{fmt(len)}</span>
                 <p style={{ color: "var(--muted2)", fontSize: 11, marginTop: 4 }}>Entre 5 y 180 s. El worker ajusta el corte a pausas naturales.</p>
               </div>
             </div>
@@ -463,9 +500,9 @@ export default function EditorPage({ params }: { params: { id: string } }) {
             const words: Word[] = Array.isArray(clip.captions) ? clip.captions : [];
             if (!words.length) return (
               <div>
-                <h3 style={{ fontSize: 16 }}>Transcripción</h3>
+                <h3 style={{ fontSize: 16 }}>Transcripci├│n</h3>
                 <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 8 }}>
-                  Este clip no trae transcripción guardada. Usa el reproductor y los atajos I/O para marcar los cortes.
+                  Este clip no trae transcripci├│n guardada. Usa el reproductor y los atajos I/O para marcar los cortes.
                 </p>
               </div>
             );
@@ -484,7 +521,7 @@ export default function EditorPage({ params }: { params: { id: string } }) {
                     return (
                       <span key={i}>
                         {head && <div style={{ margin: "10px 0 2px", color: spk === 0 ? "var(--cyan2)" : "var(--orange)", fontSize: 11, fontWeight: 700 }}>P{spk + 1}</div>}
-                        <button onClick={() => seek(Number(w.start ?? 0))} title={`${fmt(Number(w.start ?? 0))} · toca para ir aquí`}
+                        <button onClick={() => seek(Number(w.start ?? 0))} title={`${fmt(Number(w.start ?? 0))} ┬╖ toca para ir aqu├¡`}
                           style={{ background: "transparent", border: 0, color: "var(--text)", cursor: "pointer", padding: "1px 2px", borderRadius: 4 }}
                           onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(99,102,241,.25)"; }}
                           onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}>
@@ -495,8 +532,8 @@ export default function EditorPage({ params }: { params: { id: string } }) {
                   })}
                 </div>
                 <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                  <button className="btn ghost sm" onClick={() => setStartSafe(current)}>Marcar inicio aquí</button>
-                  <button className="btn ghost sm" onClick={() => setEndSafe(current)}>Marcar fin aquí</button>
+                  <button className="btn ghost sm" onClick={() => setStartSafe(current)}>Marcar inicio aqu├¡</button>
+                  <button className="btn ghost sm" onClick={() => setEndSafe(current)}>Marcar fin aqu├¡</button>
                 </div>
               </div>
             );
@@ -505,7 +542,7 @@ export default function EditorPage({ params }: { params: { id: string } }) {
           {tab === "encuadre" && (
             <div>
               <h3 style={{ fontSize: 16 }}>Encuadre</h3>
-              <p style={{ color: "var(--muted)", fontSize: 13 }}>Elige cómo se ve el video original dentro del formato vertical.</p>
+              <p style={{ color: "var(--muted)", fontSize: 13 }}>Elige c├│mo se ve el video original dentro del formato vertical.</p>
               <div className="grid3" style={{ gridTemplateColumns: "repeat(2, 1fr)", marginTop: 14 }}>
                 {LAYOUTS.map((l) => (
                   <button key={l.id} onClick={() => setLayout(l.id)} className="btn ghost sm"
@@ -524,19 +561,19 @@ export default function EditorPage({ params }: { params: { id: string } }) {
                   Voz narradora
                 </label>
               </div>
-              <p style={{ color: "var(--muted2)", fontSize: 11, marginTop: 8 }}>La guía sobre el video muestra cómo quedará el encuadre al renderizar.</p>
+              <p style={{ color: "var(--muted2)", fontSize: 11, marginTop: 8 }}>La gu├¡a sobre el video muestra c├│mo quedar├í el encuadre al renderizar.</p>
             </div>
           )}
 
           {tab === "texto" && (
             <div style={{ display: "grid", gap: 12 }}>
               <div>
-                <h3 style={{ fontSize: 16 }}>Texto y publicación</h3>
+                <h3 style={{ fontSize: 16 }}>Texto y publicaci├│n</h3>
                 <p style={{ color: "var(--muted)", fontSize: 13 }}>Se guarda en el clip y se usa en el paquete de TikTok, Reels y Shorts.</p>
               </div>
-              <label>Título <input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} placeholder="Título del clip" /></label>
-              <label>Gancho en pantalla <input value={hook} maxLength={70} onChange={(e) => setHook(e.target.value)} placeholder="¡MIRA ESTO!" /><small style={{ color: "var(--muted2)" }}>{hook.length}/70 · aparece arriba en la vista previa</small></label>
-              <label>Descripción <textarea value={description} rows={3} maxLength={2200} onChange={(e) => setDescription(e.target.value)} placeholder="Texto para la publicación" /></label>
+              <label>T├¡tulo <input value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} placeholder="T├¡tulo del clip" /></label>
+              <label>Gancho en pantalla <input value={hook} maxLength={70} onChange={(e) => setHook(e.target.value)} placeholder="┬íMIRA ESTO!" /><small style={{ color: "var(--muted2)" }}>{hook.length}/70 ┬╖ aparece arriba en la vista previa</small></label>
+              <label>Descripci├│n <textarea value={description} rows={3} maxLength={2200} onChange={(e) => setDescription(e.target.value)} placeholder="Texto para la publicaci├│n" /></label>
               <label>Hashtags <input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="#viral #fyp #alofoke" /></label>
             </div>
           )}
@@ -551,14 +588,14 @@ export default function EditorPage({ params }: { params: { id: string } }) {
                     : <div style={{ height: "100%", display: "grid", placeItems: "center", color: "var(--muted2)", fontSize: 12, textAlign: "center", padding: 10 }}>Pausa y captura un cuadro</div>}
                 </div>
                 <div style={{ flex: 1, minWidth: 220, display: "grid", gap: 10 }}>
-                  <label>Texto <input value={thumbText} maxLength={40} onChange={(e) => setThumbText(e.target.value)} placeholder="¿LO VISTE?" /></label>
+                  <label>Texto <input value={thumbText} maxLength={40} onChange={(e) => setThumbText(e.target.value)} placeholder="┬┐LO VISTE?" /></label>
                   <label>Estilo <select value={thumbStyle} onChange={(e) => setThumbStyle(e.target.value)}>{STYLES.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
                   <p style={{ color: "var(--muted2)", fontSize: 12 }}>Cuadro actual: <b style={{ color: "var(--text)" }}>{fmt(current)}</b></p>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button className="btn ghost sm" disabled={busy} onClick={() => capture()}>📸 Capturar</button>
+                    <button className="btn ghost sm" disabled={busy} onClick={() => capture()}>≡ƒô╕ Capturar</button>
                     <button className="btn ghost sm" disabled={busy} onClick={() => thumbs("a")}>Pedir A</button>
                     <button className="btn ghost sm" disabled={busy} onClick={() => thumbs("b")}>Pedir B</button>
-                    <button className="btn ghost sm" disabled={busy} onClick={() => { void refresh(); }}>🔄 Actualizar</button>
+                    <button className="btn ghost sm" disabled={busy} onClick={() => { void refresh(); }}>≡ƒöä Actualizar</button>
                   </div>
                 </div>
               </div>
@@ -586,21 +623,21 @@ export default function EditorPage({ params }: { params: { id: string } }) {
           {tab === "publicar" && (
             <div style={{ display: "grid", gap: 12 }}>
               <div>
-                <h3 style={{ fontSize: 16 }}>Publicación</h3>
-                <p style={{ color: "var(--muted)", fontSize: 13 }}>Estado actual: <b style={{ color: "var(--cyan2)" }}>{pubStatus}</b>{clip.scheduled_at ? ` · ${new Date(clip.scheduled_at).toLocaleString()}` : ""}</p>
+                <h3 style={{ fontSize: 16 }}>Publicaci├│n</h3>
+                <p style={{ color: "var(--muted)", fontSize: 13 }}>Estado actual: <b style={{ color: "var(--cyan2)" }}>{pubStatus}</b>{clip.scheduled_at ? ` ┬╖ ${new Date(clip.scheduled_at).toLocaleString()}` : ""}</p>
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button className="btn sm ghost" disabled={busy} onClick={() => viralAction("approve")}>✅ Aprobar</button>
-                <button className="btn sm ghost" disabled={busy} onClick={() => viralAction("reopen")}>🔄 En revisión</button>
-                <button className="btn sm ghost" disabled={busy} onClick={() => viralAction("reject")}>✖ Descartar</button>
-                <button className="btn sm" disabled={busy} onClick={bestSlot}>⚡ Mejor hora</button>
+                <button className="btn sm ghost" disabled={busy} onClick={() => viralAction("approve")}>Γ£à Aprobar</button>
+                <button className="btn sm ghost" disabled={busy} onClick={() => viralAction("reopen")}>≡ƒöä En revisi├│n</button>
+                <button className="btn sm ghost" disabled={busy} onClick={() => viralAction("reject")}>Γ£û Descartar</button>
+                <button className="btn sm" disabled={busy} onClick={bestSlot}>ΓÜí Mejor hora</button>
               </div>
               <label>Fecha y hora <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button className="btn sm" disabled={busy || !when} onClick={() => changeSchedule(new Date(when).toISOString())}>📅 Programar</button>
-                <button className="btn sm ghost" disabled={busy || !clip.scheduled_at} onClick={() => changeSchedule(null)}>Cancelar programación</button>
+                <button className="btn sm" disabled={busy || !when} onClick={() => changeSchedule(new Date(when).toISOString())}>≡ƒôà Programar</button>
+                <button className="btn sm ghost" disabled={busy || !clip.scheduled_at} onClick={() => changeSchedule(null)}>Cancelar programaci├│n</button>
               </div>
-              <p style={{ color: "var(--muted2)", fontSize: 11 }}>La mejor hora elige el próximo hueco libre aprendido de Facebook. Puedes programar entre 1 minuto y 60 días.</p>
+              <p style={{ color: "var(--muted2)", fontSize: 11 }}>La mejor hora elige el pr├│ximo hueco libre aprendido de Facebook. Puedes programar entre 1 minuto y 60 d├¡as.</p>
             </div>
           )}
         </div>

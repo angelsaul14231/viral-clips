@@ -2,10 +2,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import type { Clip } from "@/lib/types";
+import { tagsPara } from "@/lib/social";
 
-const TAGS = ["#fyp", "#viral", "#clips", "#streamer"];
 type Net = "tiktok" | "shorts" | "reels";
-const uniq = (a: string[]) => a.filter((t, i) => a.findIndex((x) => x.toLowerCase() === t.toLowerCase()) === i);
 
 export default function ClipCard({ clip, onDeleted, onAdjusted }: { clip: Clip; onDeleted?: (id: string) => void; onAdjusted?: () => void }) {
   const real = Boolean(clip.videoUrl);
@@ -42,8 +41,8 @@ export default function ClipCard({ clip, onDeleted, onAdjusted }: { clip: Clip; 
     }).catch(() => null);
     const j = await r?.json().catch(() => ({}));
     setBusy(false);
-    if (r?.ok) { setNote({ ok: true, text: "En cola: el worker genera la versión narrada y se actualiza solo." }); onAdjusted?.(); }
-    else setNote({ ok: false, text: j?.error ?? "No se pudo pedir la versión narrada" });
+    if (r?.ok) { setNote({ ok: true, text: "En cola: el worker genera la versi├│n narrada y se actualiza solo." }); onAdjusted?.(); }
+    else setNote({ ok: false, text: j?.error ?? "No se pudo pedir la versi├│n narrada" });
   }
 
   async function tryHook(h: string) {
@@ -68,21 +67,21 @@ export default function ClipCard({ clip, onDeleted, onAdjusted }: { clip: Clip; 
     setBusy(false);
     if (r?.ok) {
       setSched(cancel ? {} : { at: new Date(when).toISOString(), status: "scheduled" });
-      setNote({ ok: true, text: cancel ? "Programación cancelada." : "Programado. El worker lo publica en tu página de Facebook a esa hora (necesita FB_PAGE_ID y FB_PAGE_TOKEN)." });
+      setNote({ ok: true, text: cancel ? "Programaci├│n cancelada." : "Programado. El worker lo publica en tu p├ígina de Facebook a esa hora (necesita FB_PAGE_ID y FB_PAGE_TOKEN)." });
     } else setNote({ ok: false, text: j?.error ?? "No se pudo programar" });
   }
 
-  // Área viral: usar otro título, aprobar/descartar o programar en la mejor hora libre
+  // ├ürea viral: usar otro t├¡tulo, aprobar/descartar o programar en la mejor hora libre
   async function viralAct(body: Record<string, unknown>, okText: string, after?: () => void) {
     setBusy(true); setNote(null);
     const r = await fetch(`/api/clips/${clip.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
     const j = await r?.json().catch(() => ({}));
     setBusy(false);
-    if (r?.ok) { setNote({ ok: true, text: okText }); after?.(); } else setNote({ ok: false, text: j?.error ?? "No se pudo (¿corriste 0009_viral.sql?)" });
+    if (r?.ok) { setNote({ ok: true, text: okText }); after?.(); } else setNote({ ok: false, text: j?.error ?? "No se pudo (┬┐corriste 0009_viral.sql?)" });
   }
 
   async function remove() {
-    if (!confirm("¿Seguro que quieres eliminar este clip para siempre?")) return;
+    if (!confirm("┬┐Seguro que quieres eliminar este clip para siempre?")) return;
     setBusy(true);
     try {
       const res = await fetch(`/api/clips/${clip.id}`, { method: "DELETE" });
@@ -90,7 +89,7 @@ export default function ClipCard({ clip, onDeleted, onAdjusted }: { clip: Clip; 
       const j = await res.json().catch(() => ({}));
       alert(j.error || "Error al eliminar el clip");
     } catch {
-      alert("Error de conexión");
+      alert("Error de conexi├│n");
     }
     setBusy(false);
   }
@@ -104,17 +103,20 @@ export default function ClipCard({ clip, onDeleted, onAdjusted }: { clip: Clip; 
     if (!res || !res.ok) setPub(!next);
   }
 
-  // Texto listo para pegar en cada red. Con paquete (clips nuevos) usa el texto propio de cada red; si no, la descripción y hashtags de siempre.
+  // Texto listo para pegar: frase con sentido + marca primero. Nunca el t├¡tulo del clip.
   function textFor(net: Net) {
     const p = clip.pack;
-    if (net === "tiktok" && p?.tiktok?.caption) return `${p.tiktok.caption}\n${(p.tiktok.hashtags ?? []).join(" ")}`;
-    if (net === "reels" && p?.reels?.caption) return `${p.reels.caption}\n${(p.reels.hashtags ?? []).join(" ")}`;
-    if (net === "shorts" && p?.shorts?.title) return `${p.shorts.title}\n${p.shorts.description ? p.shorts.description + "\n" : ""}${(p.shorts.hashtags ?? []).join(" ")}`;
-    const tags = clip.hashtags && clip.hashtags.length ? clip.hashtags : TAGS;
-    const desc = clip.description ?? "";
-    if (net === "tiktok") return `${clip.title}\n${uniq([...tags.slice(0, 5), "#fyp"]).join(" ")}`;
-    if (net === "shorts") return `${clip.title}\n${desc ? desc + "\n" : ""}${uniq([...tags.slice(0, 4), "#Shorts"]).join(" ")}`;
-    return `${desc || clip.title}\n${tags.slice(0, 8).join(" ")}`;
+    const frase = (clip.description || "").split("\n").filter(Boolean)[0]?.trim() || "Mira lo que pas├│";
+    if (net === "tiktok") {
+      const cuerpo = p?.tiktok?.caption || frase;
+      return `${cuerpo}\n${tagsPara(p?.tiktok?.hashtags ?? clip.hashtags, 5).join(" ")}`;
+    }
+    if (net === "reels") {
+      const cuerpo = p?.reels?.caption || frase;
+      return `${cuerpo}\n${tagsPara(p?.reels?.hashtags ?? clip.hashtags, 5).join(" ")}`;
+    }
+    const cuerpo = p?.shorts?.description || frase;
+    return `${cuerpo}\n${tagsPara(p?.shorts?.hashtags ?? clip.hashtags, 4).join(" ")}`;
   }
 
   async function copyText(net: Net) {
@@ -132,15 +134,22 @@ export default function ClipCard({ clip, onDeleted, onAdjusted }: { clip: Clip; 
           <video src={clip.videoUrl} poster={clip.thumbUrl} controls playsInline preload="metadata" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         ) : (
           <>
-            <span className="tag">{clip.start}–{clip.end}</span>
-            <span className="play">▶</span>
+            <span className="tag">{clip.start}ΓÇô{clip.end}</span>
+            <span className="play">Γû╢</span>
             <div className="cap">{clip.captions}</div>
           </>
         )}
       </div>
       <div className="meta">
         <p>{title}</p>
-        <small><span className="viral">{clip.score}% viral</span> · {clip.seconds ? `${clip.seconds} s · ` : ""}{clip.sizeMb} MB · {clip.start}–{clip.end}</small>
+        {!!Object.keys(clip.formats || {}).length && (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "4px 0" }}>
+            {Object.entries(clip.formats || {}).map(([kind, f]) => f?.downloadUrl
+              ? <a key={kind} className="pill ghost" style={{ fontSize: 11, padding: "2px 8px" }} href={f.downloadUrl} target="_blank" rel="noreferrer">Γ¼ç {f.label || (kind === "square" ? "1:1" : "16:9")}</a>
+              : <span key={kind} className="pill ghost" style={{ fontSize: 11, padding: "2px 8px" }}>{f?.label || (kind === "square" ? "1:1" : "16:9")}</span>)}
+          </div>
+        )}
+        <small><span className="viral">{clip.score}% viral</span> ┬╖ {clip.seconds ? `${clip.seconds} s ┬╖ ` : ""}{clip.sizeMb} MB ┬╖ {clip.start}ΓÇô{clip.end}</small>
         {clip.reason && <small style={{ display: "block", marginTop: 6, fontFamily: "inherit" }}>{clip.reason}</small>}
 
         <div className="acts">
@@ -148,20 +157,20 @@ export default function ClipCard({ clip, onDeleted, onAdjusted }: { clip: Clip; 
             ? <a className="btn sm" href={clip.downloadUrl} style={{ textAlign: "center" }}>Descargar</a>
             : <button className="btn sm" disabled>Descargar</button>}
           {(["tiktok", "shorts", "reels"] as Net[]).map((n) => (
-            <button key={n} className="btn sm ghost" onClick={() => copyText(n)} title="Copia título, descripción y hashtags para esa red">
-              {copied === n ? "¡Copiado!" : `📋 ${n === "tiktok" ? "TikTok" : n === "shorts" ? "Shorts" : "Reels"}`}
+            <button key={n} className="btn sm ghost" onClick={() => copyText(n)} title="Copia t├¡tulo, descripci├│n y hashtags para esa red">
+              {copied === n ? "┬íCopiado!" : `≡ƒôï ${n === "tiktok" ? "TikTok" : n === "shorts" ? "Shorts" : "Reels"}`}
             </button>
           ))}
-          <button className="btn sm ghost" onClick={togglePublic} title="Si está público aparece en el Top y el feed de la comunidad">
-            {pub ? "🌐 Público" : "🔒 Privado"}
+          <button className="btn sm ghost" onClick={togglePublic} title="Si est├í p├║blico aparece en el Top y el feed de la comunidad">
+            {pub ? "≡ƒîÉ P├║blico" : "≡ƒöÆ Privado"}
           </button>
-          {clip.pack?.hooks?.length ? <button className="btn sm ghost" onClick={() => setHooks(!hooks)} title="Otros 3 textos para el arranque del clip">🎣 Ganchos</button> : null}
-          {clip.thumbUrl && <a className="btn sm ghost" href={clip.thumbUrl} target="_blank" rel="noreferrer" style={{ textAlign: "center" }} title="Miniatura automática">🖼 Miniatura</a>}
-          <Link className="btn sm ghost" href={`/editor/${clip.id}`} style={{ textAlign: "center" }} title="Editor completo: recorte, encuadre, texto y miniaturas">🎬 Editor</Link>
-          <button className="btn sm ghost" onClick={() => setAdj(!adj)}>✏️ Ajustar</button>
-          <button className="btn sm ghost" onClick={narrate} disabled={busy} title="Genera una versión con voz narrando el contexto (Modo Original)">🎙 Pasar a narrado</button>
+          {clip.pack?.hooks?.length ? <button className="btn sm ghost" onClick={() => setHooks(!hooks)} title="Otros 3 textos para el arranque del clip">≡ƒÄú Ganchos</button> : null}
+          {clip.thumbUrl && <a className="btn sm ghost" href={clip.thumbUrl} target="_blank" rel="noreferrer" style={{ textAlign: "center" }} title="Miniatura autom├ítica">≡ƒû╝ Miniatura</a>}
+          <Link className="btn sm ghost" href={`/editor/${clip.id}`} style={{ textAlign: "center" }} title="Editor completo: recorte, encuadre, texto y miniaturas">≡ƒÄ¼ Editor</Link>
+          <button className="btn sm ghost" onClick={() => setAdj(!adj)}>Γ£Å∩╕Å Ajustar</button>
+          <button className="btn sm ghost" onClick={narrate} disabled={busy} title="Genera una versi├│n con voz narrando el contexto (Modo Original)">≡ƒÄÖ Pasar a narrado</button>
           <button className="btn sm" onClick={remove} disabled={busy} style={{ background: "#ef4444", color: "#fff", border: "none" }}>
-            {busy ? "Eliminando…" : "Eliminar clip"}
+            {busy ? "EliminandoΓÇª" : "Eliminar clip"}
           </button>
         </div>
         {hooks && clip.pack?.hooks && (
@@ -173,44 +182,44 @@ export default function ClipCard({ clip, onDeleted, onAdjusted }: { clip: Clip; 
                 <button className="btn sm ghost" onClick={() => tryHook(h)} disabled={busy}>Usar</button>
               </div>
             ))}
-            {clip.pack.first_comment && <small style={{ color: "var(--muted)" }}>💬 Comentario para fijar: {clip.pack.first_comment}</small>}
+            {clip.pack.first_comment && <small style={{ color: "var(--muted)" }}>≡ƒÆ¼ Comentario para fijar: {clip.pack.first_comment}</small>}
           </div>
         )}
         {clip.viral && (
           <div style={{ marginTop: 10 }}>
             <button className="btn sm ghost" onClick={() => setVOpen(!vOpen)} style={{ width: "100%", textAlign: "left" }}>
-              🔥 Viral {clip.viral.score}/100 · {vStatus === "approved" ? "✅ aprobado" : clip.viral.verdict === "ready" ? "✅ listo para publicar" : clip.viral.verdict === "review" ? "👀 revísalo" : "⛔ flojo"} {vOpen ? "▴" : "▾"}
+              ≡ƒöÑ Viral {clip.viral.score}/100 ┬╖ {vStatus === "approved" ? "Γ£à aprobado" : clip.viral.verdict === "ready" ? "Γ£à listo para publicar" : clip.viral.verdict === "review" ? "≡ƒæÇ rev├¡salo" : "Γ¢ö flojo"} {vOpen ? "Γû┤" : "Γû╛"}
             </button>
             {vOpen && (
               <div style={{ display: "grid", gap: 8, marginTop: 8, fontSize: 13 }}>
-                {clip.viral.risks?.length ? <div className="banner" style={{ margin: 0, fontSize: 12 }}>⚠️ Riesgo para Facebook: {clip.viral.risks.join(", ")}. Revísalo antes de publicar.</div> : null}
-                <small style={{ color: "var(--muted)" }}>Títulos (mejor primero). Actual: <b>{title}</b></small>
+                {clip.viral.risks?.length ? <div className="banner" style={{ margin: 0, fontSize: 12 }}>ΓÜá∩╕Å Riesgo para Facebook: {clip.viral.risks.join(", ")}. Rev├¡salo antes de publicar.</div> : null}
+                <small style={{ color: "var(--muted)" }}>T├¡tulos (mejor primero). Actual: <b>{title}</b></small>
                 {(clip.viral.titles ?? []).map((t) => (
                   <div key={t.t} style={{ display: "flex", gap: 8, justifyContent: "space-between", alignItems: "center" }}>
-                    <span>{t.t} <small style={{ color: "var(--muted)" }}>({t.score}{t.angle ? ` · ${t.angle}` : ""})</small></span>
-                    <button className="btn sm ghost" disabled={busy || t.t === title} onClick={() => viralAct({ title: t.t }, "Título cambiado.", () => setTitle(t.t))}>Usar</button>
+                    <span>{t.t} <small style={{ color: "var(--muted)" }}>({t.score}{t.angle ? ` ┬╖ ${t.angle}` : ""})</small></span>
+                    <button className="btn sm ghost" disabled={busy || t.t === title} onClick={() => viralAct({ title: t.t }, "T├¡tulo cambiado.", () => setTitle(t.t))}>Usar</button>
                   </div>
                 ))}
                 {clip.viral.hashtags?.length ? <small>{clip.viral.hashtags.join(" ")} <a href="#" onClick={(e) => { e.preventDefault(); navigator.clipboard?.writeText((clip.viral?.hashtags ?? []).join(" ")); }}>copiar</a></small> : null}
-                {clip.thumbBUrl && <small>🖼 <a href={clip.thumbBUrl} target="_blank" rel="noreferrer">Miniatura B</a> (prueba A/B contra la principal)</small>}
-                <small><a href="/viral">🚀 Abrir en Hacerlo viral</a> para cambiar la miniatura, el título y los hashtags</small>
+                {clip.thumbBUrl && <small>≡ƒû╝ <a href={clip.thumbBUrl} target="_blank" rel="noreferrer">Miniatura B</a> (prueba A/B contra la principal)</small>}
+                <small><a href="/viral">≡ƒÜÇ Abrir en Hacerlo viral</a> para cambiar la miniatura, el t├¡tulo y los hashtags</small>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button className="btn sm" disabled={busy || sched.status === "published"} onClick={() => viralAct({ auto_slot: true }, "Programado en la mejor hora libre. Míralo abajo al recargar.", () => { setVStatus("approved"); setSched({ status: "scheduled" }); })}>🕐 Programar a la mejor hora</button>
-                  <button className="btn sm ghost" disabled={busy} onClick={() => viralAct({ viral_status: "approved" }, "Aprobado.", () => setVStatus("approved"))}>✅ Aprobar</button>
-                  <button className="btn sm ghost" disabled={busy} onClick={() => viralAct({ viral_status: "rejected" }, "Descartado.", () => setVStatus("rejected"))}>🗑 Descartar</button>
+                  <button className="btn sm" disabled={busy || sched.status === "published"} onClick={() => viralAct({ auto_slot: true }, "Programado en la mejor hora libre. M├¡ralo abajo al recargar.", () => { setVStatus("approved"); setSched({ status: "scheduled" }); })}>≡ƒòÉ Programar a la mejor hora</button>
+                  <button className="btn sm ghost" disabled={busy} onClick={() => viralAct({ viral_status: "approved" }, "Aprobado.", () => setVStatus("approved"))}>Γ£à Aprobar</button>
+                  <button className="btn sm ghost" disabled={busy} onClick={() => viralAct({ viral_status: "rejected" }, "Descartado.", () => setVStatus("rejected"))}>≡ƒùæ Descartar</button>
                 </div>
               </div>
             )}
           </div>
         )}
         <div style={{ marginTop: 10, display: "grid", gap: 6 }}>
-          {sched.status === "scheduled" && sched.at && <small>🗓 Programado: {new Date(sched.at).toLocaleString()} · <a href="#" onClick={(e) => { e.preventDefault(); schedule(true); }}>cancelar</a></small>}
-          {sched.status === "published" && <small>✅ Publicado en Facebook</small>}
-          {sched.status === "error" && <small style={{ color: "#ef4444" }}>⚠️ No se publicó: {sched.error}</small>}
+          {sched.status === "scheduled" && sched.at && <small>≡ƒùô Programado: {new Date(sched.at).toLocaleString()} ┬╖ <a href="#" onClick={(e) => { e.preventDefault(); schedule(true); }}>cancelar</a></small>}
+          {sched.status === "published" && <small>Γ£à Publicado en Facebook</small>}
+          {sched.status === "error" && <small style={{ color: "#ef4444" }}>ΓÜá∩╕Å No se public├│: {sched.error}</small>}
           {sched.status !== "published" && sched.status !== "scheduled" && (
             <div style={{ display: "flex", gap: 8 }}>
-              <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} style={{ flex: 1 }} aria-label="Programar publicación en Facebook" />
-              <button className="btn sm ghost" onClick={() => schedule()} disabled={busy}>🗓 Programar</button>
+              <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} style={{ flex: 1 }} aria-label="Programar publicaci├│n en Facebook" />
+              <button className="btn sm ghost" onClick={() => schedule()} disabled={busy}>≡ƒùô Programar</button>
             </div>
           )}
         </div>
@@ -230,7 +239,7 @@ export default function ClipCard({ clip, onDeleted, onAdjusted }: { clip: Clip; 
               <option value="duo">Dos personas</option>
               <option value="blur">Fondo difuminado</option>
             </select>
-            <button className="btn sm" onClick={adjust} disabled={busy}>{busy ? "Enviando…" : "Rehacer clip"}</button>
+            <button className="btn sm" onClick={adjust} disabled={busy}>{busy ? "EnviandoΓÇª" : "Rehacer clip"}</button>
           </div>
         )}
         {note && <div className={`banner ${note.ok ? "ok" : ""}`} style={{ marginTop: 8, marginBottom: 0, fontSize: 12 }}>{note.text}</div>}

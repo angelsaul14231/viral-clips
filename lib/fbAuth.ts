@@ -3,11 +3,11 @@ import { COOKIE_ADMIN, COOKIE_USUARIO, Sesion, verificarSesion } from "@/lib/fbS
 import { supabaseAdmin } from "@/lib/db";
 
 // El middleware ya bloquea las rutas protegidas; estas funciones se usan
-// además dentro de cada ruta para saber QUIÉN es el dueño (defensa en profundidad).
+// adem├ís dentro de cada ruta para saber QUI├ëN es el due├▒o (defensa en profundidad).
 
-// --- Revocación: una cookie firmada vale 7 días, pero si el admin rechaza a un
+// --- Revocaci├│n: una cookie firmada vale 7 d├¡as, pero si el admin rechaza a un
 // usuario NO debe seguir entrando hasta que caduque. Se consulta la BD directamente
-// (sin caché) para que los cambios de aprobación se reflejen inmediatamente.
+// (sin cach├⌐) para que los cambios de aprobaci├│n se reflejen inmediatamente.
 async function usuarioSigueAprobado(fbId: string): Promise<boolean> {
   try {
     const { data, error } = await supabaseAdmin
@@ -15,10 +15,12 @@ async function usuarioSigueAprobado(fbId: string): Promise<boolean> {
       .select("estado")
       .eq("fb_id", fbId)
       .maybeSingle();
-    if (error) return true; // si la BD falla momentáneamente no dejamos a todos fuera: la firma ya es válida
+    // Fallo cerrado: una cookie firmada vale d├¡as; si no podemos confirmar la aprobaci├│n,
+    // no dejamos entrar a alguien que pudo ser rechazado mientras la BD no respond├¡a.
+    if (error) return false;
     return data?.estado === "aprobado";
   } catch {
-    return true;
+    return false;
   }
 }
 

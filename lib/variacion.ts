@@ -1,8 +1,8 @@
-// Anti-"contenido duplicado": publicar el MISMO archivo con el MISMO texto en muchas páginas
-// en el mismo segundo es la señal más clara de spam para Facebook y recorta (o anula) el alcance.
-// Dos defensas sin tocar lo que el usuario escribió:
-//   1) Escalonar: cada página sale unos segundos después de la anterior.
-//   2) Los hashtags se reordenan distinto en cada página (el texto en sí no cambia).
+// Anti-"contenido duplicado": publicar el MISMO archivo con el MISMO texto en muchas p├íginas
+// en el mismo segundo es la se├▒al m├ís clara de spam para Facebook y recorta (o anula) el alcance.
+// Dos defensas sin tocar lo que el usuario escribi├│:
+//   1) Escalonar: cada p├ígina sale unos segundos despu├⌐s de la anterior.
+//   2) Los hashtags se reordenan distinto en cada p├ígina (el texto en s├¡ no cambia).
 // Desactivables en Vercel con ESCALONAR=off / VARIAR_TEXTO=off.
 
 /** Generador pseudoaleatorio determinista (mulberry32) a partir de un texto. */
@@ -23,8 +23,8 @@ export function semilla(texto: string): () => number {
 }
 
 /**
- * Reordena los hashtags del texto de forma distinta para cada `clave` (p. ej. id de página).
- * Solo toca hashtags que están juntos al final de una línea; el resto del texto queda igual.
+ * Reordena los hashtags del texto de forma distinta para cada `clave` (p. ej. id de p├ígina).
+ * Solo toca hashtags que est├ín juntos al final de una l├¡nea; el resto del texto queda igual.
  */
 export function variarHashtags(texto: string | null | undefined, clave: string): string {
   if (!texto) return texto || "";
@@ -35,18 +35,22 @@ export function variarHashtags(texto: string | null | undefined, clave: string):
       const m = linea.match(/^(.*?)((?:\s*#[\p{L}\p{N}_]+){2,})\s*$/u);
       if (!m) return linea;
       const tags = m[2].match(/#[\p{L}\p{N}_]+/gu) || [];
-      for (let i = tags.length - 1; i > 0; i--) {
+      // La marca va siempre en el mismo orden, vengan como vengan del editor.
+      const MARCA = ["#lacasadealofoke3", "#casaalofoke"];
+      const fijos = MARCA.filter((m) => tags.some((t) => t.toLowerCase() === m));
+      const resto = tags.filter((t) => !MARCA.some((m) => m === t.toLowerCase()));
+      for (let i = resto.length - 1; i > 0; i--) {
         const j = Math.floor(rnd() * (i + 1));
-        [tags[i], tags[j]] = [tags[j], tags[i]];
+        [resto[i], resto[j]] = [resto[j], resto[i]];
       }
-      return `${m[1].trimEnd()}${m[1].trim() ? " " : ""}${tags.join(" ")}`;
+      return `${m[1].trimEnd()}${m[1].trim() ? " " : ""}${[...fijos, ...resto].join(" ")}`;
     })
     .join("\n");
 }
 
 /**
- * Milisegundos a esperar antes de publicar en la página número `indice` (0 = sale ya).
- * Entre páginas hay 2-6 s al azar, pero el total nunca pasa de `maxTotalMs` (el cron tiene
+ * Milisegundos a esperar antes de publicar en la p├ígina n├║mero `indice` (0 = sale ya).
+ * Entre p├íginas hay 2-6 s al azar, pero el total nunca pasa de `maxTotalMs` (el cron tiene
  * un presupuesto de tiempo limitado).
  */
 export function retrasoEscalonado(indice: number, total: number, rnd: () => number = Math.random, maxTotalMs = 20_000): number {

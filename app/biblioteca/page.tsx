@@ -15,6 +15,9 @@ export default function Biblioteca() {
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState(0);
   const [minScore, setMinScore] = useState(0);
+  const [status, setStatus] = useState<"all" | "publicado" | "programado" | "sin_publicar">("all");
+  const [length, setLength] = useState<"all" | "short" | "medium" | "long">("all");
+  const [onlyFormat, setOnlyFormat] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [note, setNote] = useState("");
   const [selectMode, setSelectMode] = useState(false);
@@ -68,7 +71,7 @@ export default function Biblioteca() {
 
   /** Quita una fuente (id) o todas las pegadas/con error (sin id). */
   async function clean(id?: string) {
-    if (!id && !confirm("¿Limpiar todo lo que está en cola, con error o detenido?\n\nLos clips ya creados NO se borran.")) return;
+    if (!id && !confirm("┬┐Limpiar todo lo que est├í en cola, con error o detenido?\n\nLos clips ya creados NO se borran.")) return;
     setCleaning(true);
     setNote("");
     try {
@@ -81,11 +84,11 @@ export default function Biblioteca() {
       if (!res.ok) {
         setErr(j.error ?? "No se pudo limpiar");
       } else {
-        const parts = [`${j.removed} quitado(s) (encontré ${j.found ?? 0})`];
-        if (j.kept) parts.push(`${j.kept} se conservó porque ya tenía clips`);
+        const parts = [`${j.removed} quitado(s) (encontr├⌐ ${j.found ?? 0})`];
+        if (j.kept) parts.push(`${j.kept} se conserv├│ porque ya ten├¡a clips`);
         if (j.stopping) parts.push(`${j.stopping} directo(s) en proceso de parar`);
-        if (j.more) parts.push("quedan más: vuelve a tocar el botón");
-        setNote(parts.join(" · "));
+        if (j.more) parts.push("quedan m├ís: vuelve a tocar el bot├│n");
+        setNote(parts.join(" ┬╖ "));
       }
     } catch {
       setErr("No se pudo conectar con el servidor");
@@ -94,7 +97,7 @@ export default function Biblioteca() {
     reload.current();
   }
 
-  /** Pone otra vez en cola una fuente que falló (con las mismas opciones). */
+  /** Pone otra vez en cola una fuente que fall├│ (con las mismas opciones). */
   async function retry(id: string) {
     setCleaning(true);
     try {
@@ -111,7 +114,7 @@ export default function Biblioteca() {
 
   async function deleteSelected() {
     if (selected.size === 0) return;
-    if (!confirm(`¿Eliminar ${selected.size} clip(s) para siempre?`)) return;
+    if (!confirm(`┬┐Eliminar ${selected.size} clip(s) para siempre?`)) return;
     setCleaning(true);
     setNote("");
     let deleted = 0;
@@ -133,7 +136,19 @@ export default function Biblioteca() {
   const stuck = sources.filter((s) => s.status === "queued");
   const cleanable = sources.filter((s) => s.status === "error" || s.status === "stopped" || ACTIVE.includes(s.status));
   const term = q.trim().toLowerCase();
-  const filtered = clips.filter((c) => c.score >= minScore && (!term || c.title.toLowerCase().includes(term)));
+  const filtered = clips.filter((c) => {
+    if (c.score < minScore) return false;
+    if (term && !c.title.toLowerCase().includes(term)) return false;
+    if (status === "publicado" && c.publishStatus !== "published") return false;
+    if (status === "programado" && c.publishStatus !== "scheduled") return false;
+    if (status === "sin_publicar" && !!c.publishStatus) return false;
+    const s = Number(c.seconds ?? 0);
+    if (length === "short" && !(s > 0 && s <= 30)) return false;
+    if (length === "medium" && !(s > 30 && s <= 60)) return false;
+    if (length === "long" && !(s > 60)) return false;
+    if (onlyFormat && !Object.keys(c.formats || {}).length) return false;
+    return true;
+  });
   const shown = sort === "viral" ? [...filtered].sort((a, b) => b.score - a.score) : sort === "old" ? [...filtered].reverse() : filtered;
   const STEPS = ["queued", "downloading", "transcribing", "analyzing", "clipping"];
 
@@ -142,18 +157,18 @@ export default function Biblioteca() {
       <h1>Biblioteca</h1>
       <p className="sub">Todos tus clips guardados.</p>
 
-      {demo && <div className="banner">Supabase no está conectado, no hay clips reales que mostrar.</div>}
+      {demo && <div className="banner">Supabase no est├í conectado, no hay clips reales que mostrar.</div>}
       {err && <div className="banner">{err}</div>}
       {note && <div className="banner ok">{note}</div>}
-      {editing > 0 && <div className="banner ok">Ajustando {editing} clip(s)… se actualizan solos cuando el worker termine.</div>}
+      {editing > 0 && <div className="banner ok">Ajustando {editing} clip(s)ΓÇª se actualizan solos cuando el worker termine.</div>}
       {worker === false && stuck.length > 0 && (
-        <div className="banner">Hay trabajos en cola pero el worker está apagado. Enciéndelo en tu PC (docker run …) y empezará solo.</div>
+        <div className="banner">Hay trabajos en cola pero el worker est├í apagado. Enci├⌐ndelo en tu PC (docker run ΓÇª) y empezar├í solo.</div>
       )}
 
       {cleanable.length > 0 && (
         <div style={{ margin: "0 0 14px" }}>
           <button className="btn" onClick={() => clean()} disabled={cleaning}>
-            {cleaning ? "Limpiando…" : `🧹 Limpiar cola y errores (${cleanable.length})`}
+            {cleaning ? "LimpiandoΓÇª" : `≡ƒº╣ Limpiar cola y errores (${cleanable.length})`}
           </button>
         </div>
       )}
@@ -163,7 +178,7 @@ export default function Biblioteca() {
           <div style={{ display: "flex", gap: 12, alignItems: "center", minWidth: 0 }}>
             <i className="dot" />
             <div style={{ minWidth: 0 }}>
-              <b>{STATUS_LABEL[s.status] ?? s.status}…{STEPS.includes(s.status) ? ` (paso ${STEPS.indexOf(s.status) + 1} de ${STEPS.length})` : ""}</b>
+              <b>{STATUS_LABEL[s.status] ?? s.status}ΓÇª{STEPS.includes(s.status) ? ` (paso ${STEPS.indexOf(s.status) + 1} de ${STEPS.length})` : ""}</b>
               <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis" }}>{s.title ?? s.url}</span>
               {s.error && <span style={{ display: "block", color: "var(--muted)", fontSize: 12 }}>{s.error}</span>}
             </div>
@@ -175,11 +190,11 @@ export default function Biblioteca() {
       ))}
       {failed.map((s) => (
         <div key={s.id} className="banner">
-          <b>Falló:</b> {s.title ?? s.url}<br />
+          <b>Fall├│:</b> {s.title ?? s.url}<br />
           <span style={{ color: "var(--muted)", fontSize: 13, wordBreak: "break-word" }}>{s.error}</span>
           <div style={{ marginTop: 8, display: "flex", gap: 8 }}>
             <button className="btn sm" onClick={() => retry(s.id)} disabled={cleaning}>
-              ↻ Reintentar
+              Γå╗ Reintentar
             </button>
             <button className="btn ghost sm" onClick={() => clean(s.id)} disabled={cleaning}>
               Quitar
@@ -190,11 +205,11 @@ export default function Biblioteca() {
 
       {clips.length > 0 && (
         <div style={{ margin: "14px 0 0", display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 Buscar por título…" style={{ maxWidth: 260 }} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="≡ƒöì Buscar por t├¡tuloΓÇª" style={{ maxWidth: 260 }} />
           <select value={sort} onChange={(e) => setSort(e.target.value as "viral" | "new" | "old")} style={{ maxWidth: 220 }}>
-            <option value="viral">Más virales primero</option>
-            <option value="new">Más recientes primero</option>
-            <option value="old">Más antiguos primero</option>
+            <option value="viral">M├ís virales primero</option>
+            <option value="new">M├ís recientes primero</option>
+            <option value="old">M├ís antiguos primero</option>
           </select>
           <select value={minScore} onChange={(e) => setMinScore(Number(e.target.value))} style={{ maxWidth: 180 }}>
             <option value={0}>Cualquier score</option>
@@ -202,6 +217,25 @@ export default function Biblioteca() {
             <option value={75}>Score 75%+</option>
             <option value={90}>Score 90%+</option>
           </select>
+          <select value={status} onChange={(e) => setStatus(e.target.value as typeof status)} style={{ maxWidth: 180 }}>
+            <option value="all">Cualquier estado</option>
+            <option value="publicado">Publicados</option>
+            <option value="programado">Programados</option>
+            <option value="sin_publicar">Sin publicar</option>
+          </select>
+          <select value={length} onChange={(e) => setLength(e.target.value as typeof length)} style={{ maxWidth: 170 }}>
+            <option value="all">Cualquier duraci├│n</option>
+            <option value="short">Hasta 30 s</option>
+            <option value="medium">31ΓÇô60 s</option>
+            <option value="long">M├ís de 60 s</option>
+          </select>
+          <label style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--muted)", fontSize: 13 }}>
+            <input type="checkbox" checked={onlyFormat} onChange={(e) => setOnlyFormat(e.target.checked)} style={{ width: "auto", margin: 0 }} />
+            Con 1:1 / 16:9
+          </label>
+          <button className="btn ghost sm" onClick={() => { setQ(""); setMinScore(0); setStatus("all"); setLength("all"); setOnlyFormat(false); }}>
+            Limpiar filtros
+          </button>
           <small style={{ color: "var(--muted)" }}>{filtered.length} de {clips.length} clips</small>
         </div>
       )}
@@ -209,11 +243,11 @@ export default function Biblioteca() {
       {clips.length > 0 && (
         <div style={{ margin: "10px 0", display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           <button className="btn sm ghost" onClick={() => { setSelectMode(!selectMode); if (selectMode) setSelected(new Set()); }}>
-            {selectMode ? "✕ Cancelar selección" : "☑ Seleccionar clips"}
+            {selectMode ? "Γ£ò Cancelar selecci├│n" : "Γÿæ Seleccionar clips"}
           </button>
           {selectMode && selected.size > 0 && (
             <button className="btn sm" onClick={deleteSelected} disabled={cleaning} style={{ background: "#ef4444", color: "#fff", border: "none" }}>
-              {cleaning ? "Eliminando…" : `🗑 Eliminar ${selected.size} clip(s)`}
+              {cleaning ? "EliminandoΓÇª" : `≡ƒùæ Eliminar ${selected.size} clip(s)`}
             </button>
           )}
           {selectMode && (
@@ -240,7 +274,7 @@ export default function Biblioteca() {
 
       {loaded && !demo && clips.length === 0 && working.length === 0 && failed.length === 0 && (
         <div className="card" style={{ marginTop: 16 }}>
-          Aún no hay clips. Ve a <b>Crear clips</b>, pega un link y toca Analizar video (con el worker encendido).
+          A├║n no hay clips. Ve a <b>Crear clips</b>, pega un link y toca Analizar video (con el worker encendido).
         </div>
       )}
     </>

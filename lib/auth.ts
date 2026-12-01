@@ -1,4 +1,4 @@
-// Token de sesión = SHA-256 de la contraseña (Web Crypto, funciona en middleware y en rutas /api).
+// Token de sesi├│n = SHA-256 de la contrase├▒a (Web Crypto, funciona en middleware y en rutas /api).
 export async function authToken(password: string): Promise<string> {
   const data = new TextEncoder().encode("clipforge:" + password);
   const buf = await crypto.subtle.digest("SHA-256", data);
@@ -6,17 +6,21 @@ export async function authToken(password: string): Promise<string> {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Parte 13: sesiones de cuenta (usuario + contraseña). Cookie "cf_session" = usuario-vence-firma.
+// Parte 13: sesiones de cuenta (usuario + contrase├▒a). Cookie "cf_session" = usuario-vence-firma.
 // La firma es un HMAC con la clave de acceso (APP_PASSWORD): si cambias APP_PASSWORD, todas las sesiones se cierran.
-// El usuario solo lleva a-z 0-9 _ . (nunca "-"), así que "-" separa las partes sin confusión.
+// El usuario solo lleva a-z 0-9 _ . (nunca "-"), as├¡ que "-" separa las partes sin confusi├│n.
 const enc = new TextEncoder();
 
 export const SESSION_DAYS = 30;
-const USERNAME_RE = /^[a-z0-9_.]{3,24}$/;   // mismo patrón que lib/profile.ts
+const USERNAME_RE = /^[a-z0-9_.]{3,24}$/;   // mismo patr├│n que lib/profile.ts
 
-/** Clave con la que se firman las sesiones. En producción siempre hay APP_PASSWORD (el middleware lo exige). */
+/** Clave con la que se firman las sesiones. Nunca una constante adivinable. */
 export function sessionSecret(): string {
-  return process.env.APP_PASSWORD || "clipforge-dev-sin-clave";
+  const s = process.env.SESSION_SECRET || process.env.APP_PASSWORD;
+  if (s) return s;
+  if (process.env.NODE_ENV === "production") throw new Error("Falta SESSION_SECRET/APP_PASSWORD para firmar sesiones");
+  // Solo en desarrollo: aleatoria por proceso, no conocida por terceros.
+  return crypto.randomUUID();
 }
 
 async function hmacHex(secret: string, msg: string): Promise<string> {
@@ -37,7 +41,7 @@ export async function signSession(username: string, secret: string, days = SESSI
   return `${username}-${exp}-${await hmacHex(secret, `${username}|${exp}`)}`;
 }
 
-/** Devuelve el usuario si la cookie es válida y no venció; si no, null. */
+/** Devuelve el usuario si la cookie es v├ílida y no venci├│; si no, null. */
 export async function verifySession(token: string | undefined | null, secret: string, nowMs = Date.now()): Promise<string | null> {
   if (!token || token.length > 200) return null;
   const i = token.lastIndexOf("-");

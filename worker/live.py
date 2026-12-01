@@ -243,6 +243,21 @@ def _start_ffmpeg(inputs, maps, seg_dir, logf, session=1):
     return subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=logf)
 
 
+def _seg_session(f):
+    m = re.match(r"s(\d+)_", f.name)
+    return int(m.group(1)) if m else 1
+
+
+def _next_session(seg_dir, current=1):
+    """Nunca reutilizar un prefijo sXX ya usado en disco (ffmpeg -y reescribiría el seg_00000)."""
+    try:
+        usados = [_seg_session(f) for f in seg_dir.glob("s*_seg_*.ts")]
+    except OSError:
+        usados = []
+    actual = max(1, int(current or 1))
+    return max(usados + [actual]) + 1 if usados else actual
+
+
 def _audio_offset(path) -> float:
     """Segundos que el audio arranca después del video dentro de un trozo (con -isync puede no ser 0)."""
     def first_pts(selector):
@@ -360,13 +375,15 @@ def process_live(job):
     lv_audio, lv_scene = {}, {}      # volumen (dB) y cambio de imagen por segundo de la grabación
     ev_combat, ev_screen = set(), {}   # segundos con tiroteo/explosión y {segundo: 'WASTED'...} (Parte 3)
     waiting = {}                     # pedidos de "Clip ahora" esperando el próximo trozo: id -> {offset, since, secs}
-    st = {"offset": 0.0, "last_review": 0.0, "reviews": 0, "clips": 0, "reconnects": 0, "session": 1, "state": "recording"}
+    st = {"offset": 0.0, "last_review": 0.0, "reviews": 0, "clips": 0, "reconnects": 0,
+          "session": _next_session(seg_dir, 1), "state": "recording"}
+    min_session = st["session"]   # trozos de un intento anterior no se reingieren en este job
     t0 = time.time()
     stopping = False
 
     # ------------------------------------------------------------------ trozos
     def ingest(f):
-        sess = int(re.match(r"s(\d+)_", f.name).group(1)) if re.match(r"s(\d+)_", f.name) else 1
+        sess = _seg_session(f)
         dur = _duration(f)
         if dur < 0.5:
             f.unlink(missing_ok=True)
@@ -672,7 +689,7 @@ def process_live(job):
             st["state"] = "reconnecting"
             try:
                 inputs, maps, _t = _resolve(src["url"], quality)
-                st["session"] += 1
+                st["session"] = _next_session(seg_dir, st["session"])
                 proc = _start_ffmpeg(inputs, maps, seg_dir, logf, st["session"])
                 if chat:
                     chat.session_start(st["offset"])
@@ -726,7 +743,7 @@ def process_live(job):
                 _stop_ffmpeg(proc)
 
             ended = proc.poll() is not None
-            files = sorted(seg_dir.glob("s*_seg_*.ts"))
+            files = [f for f in sorted(seg_dir.glob("s*_seg_*.ts")) if _seg_session(f) >= min_session]
             prefix = f"s{st['session']:02d}_"
             cur = [f for f in files if f.name.startswith(prefix)]
             writing = cur[-1] if (cur and not ended) else None      # el trozo que ffmpeg todavía está escribiendo
