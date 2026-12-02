@@ -21,9 +21,9 @@ export async function POST(req: NextRequest) {
 
   const { password } = await req.json().catch(() => ({ password: "" }));
 
-  const adminPassword = (process.env.ADMIN_PASSWORD || "").trim();
+  const adminPassword = (process.env.ADMIN_PASSWORD || process.env.APP_PASSWORD || "").trim();
   if (!adminPassword) {
-    return NextResponse.json({ error: "ADMIN_PASSWORD no está configurada en Vercel. Agrégala en Settings → Environment Variables y redeploy." }, { status: 500 });
+    return NextResponse.json({ error: "Falta ADMIN_PASSWORD (o APP_PASSWORD) en Vercel. Agrégala en Settings → Environment Variables y redeploy." }, { status: 500 });
   }
 
   if (typeof password !== "string" || !iguales(password.trim(), adminPassword)) {
