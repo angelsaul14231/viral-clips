@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { appUrl, fbAppId, fbAppSecret } from "@/lib/graph";
-import { supabaseAdmin } from "@/lib/db";
 import { encriptar } from "@/lib/crypto";
-import { IG_GRAPH, IG_TOKEN_URL, tokenLargoInstagram } from "@/lib/igServer";
+import { IG_GRAPH, IG_TOKEN_URL, guardarCuentaIg, tokenLargoInstagram } from "@/lib/igServer";
 
 export const dynamic = "force-dynamic";
 
@@ -66,16 +65,14 @@ export async function GET(req: NextRequest) {
       throw new Error("Tu Instagram es personal: conviértelo a Business/Creator para poder publicar con la API");
     }
 
-    const { error: upErr } = await supabaseAdmin.from("cuentas_ig").upsert({
+    const guardado = await guardarCuentaIg({
       ig_user_id: igId,
       username: String(me.username || ""),
       account_type: tipo || null,
       token_encriptado: encriptar(token),
       token_expira_en: new Date(Date.now() + 60 * 86_400_000).toISOString(),
-      actualizado_en: new Date().toISOString(),
-      token_invalido_en: null,
-    }, { onConflict: "ig_user_id" });
-    if (upErr) throw new Error(upErr.message || "No se pudo guardar la cuenta de Instagram");
+    });
+    if (guardado) throw new Error(guardado || "No se pudo guardar la cuenta de Instagram");
 
     const r = volver("ig=ok");
     r.cookies.set("ig_oauth_state", "", { path: "/", maxAge: 0 });

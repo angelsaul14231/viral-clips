@@ -89,50 +89,147 @@ export async function renovarTokenIg(token: string): Promise<{ token: string; ex
   };
 }
 
+/** Fila unificada: venga de `cuentas_ig` o del respaldo en `connections`. */
+type FilaIg = {
+  id: number | "connections";
+  ig_user_id: string;
+  username: string;
+  account_type: string | null;
+  token_encriptado: string;
+  token_expira_en: string | null;
+};
+
+/** ¿Falla porque la tabla `cuentas_ig` todavía no existe en esta Supabase? */
+function sinTablaIg(mensaje: unknown): boolean {
+  return /cuentas_ig/i.test(String(mensaje || ""));
+}
+
+/** Lee la cuenta conectada. Si `cuentas_ig` no existe usa `connections` (network = instagram),
+ *  así Instagram funciona sin depender de correr SQL a mano. */
+async function leerCuentaIg(): Promise<{ fila: FilaIg | null; error?: string }> {
+  try {
+    const r = await supabaseAdmin
+      .from("cuentas_ig")
+      .select("id,ig_user_id,username,account_type,token_encriptado,token_expira_en")
+      .is("token_invalido_en", null)
+      .order("actualizado_en", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (!r.error) {
+      const d: any = r.data;
+      if (!d) return { fila: null };
+      return {
+        fila: {
+          id: Number(d.id),
+          ig_user_id: String(d.ig_user_id || ""),
+          username: String(d.username || ""),
+          account_type: d.account_type ? String(d.account_type) : null,
+          token_encriptado: String(d.token_encriptado || ""),
+          token_expira_en: d.token_expira_en ? String(d.token_expira_en) : null,
+        },
+      };
+    }
+    if (!sinTablaIg(r.error.message)) return { fila: null, error: r.error.message };
+  } catch (e: any) {
+    if (!sinTablaIg(e?.message)) return { fila: null, error: String(e?.message || e) };
+  }
+
+  const c = await supabaseAdmin.from("connections").select("data").eq("network", "instagram").maybeSingle();
+  if (c.error) return { fila: null, error: c.error.message };
+  const d = (c.data?.data || {}) as Record<string, any>;
+  if (!d.ig_user_id || d.token_invalido_en || !d.token_encriptado) return { fila: null };
+  return {
+    fila: {
+      id: "connections",
+      ig_user_id: String(d.ig_user_id),
+      username: d.username ? String(d.username) : "",
+      account_type: d.account_type ? String(d.account_type) : null,
+      token_encriptado: String(d.token_encriptado),
+      token_expira_en: d.token_expira_en ? String(d.token_expira_en) : null,
+    },
+  };
+}
+
+/** Guarda (o reemplaza) la cuenta de Instagram conectada. Devuelve el mensaje de error o null. */
+export async function guardarCuentaIg(datos: {
+  ig_user_id: string;
+  username: string;
+  account_type: string | null;
+  token_encriptado: string;
+  token_expira_en: string | null;
+}): Promise<string | null> {
+  const ahora = new Date().toISOString();
+  const up = await supabaseAdmin.from("cuentas_ig").upsert(
+    { ...datos, actualizado_en: ahora, token_invalido_en: null },
+    { onConflict: "ig_user_id" },
+  );
+  if (!up.error) return null;
+  if (!sinTablaIg(up.error.message)) return up.error.message;
+
+  const prev = await supabaseAdmin.from("connections").select("data").eq("network", "instagram").maybeSingle();
+  const w = await supabaseAdmin.from("connections").upsert({
+    network: "instagram",
+    data: { ...((prev.data?.data as Record<string, unknown>) || {}), ...datos, token_invalido_en: null, actualizado_en: ahora },
+    updated_at: ahora,
+  });
+  return w.error ? w.error.message : null;
+}
+
+/** Actualiza el token (renovación) sin importar dónde esté guardada la cuenta. */
+async function actualizarTokenIg(fila: FilaIg, token: string, expira: string | null): Promise<void> {
+  const campos = { token_encriptado: encriptar(token), token_expira_en: expira, actualizado_en: new Date().toISOString() };
+  if (fila.id !== "connections") {
+    const { error } = await supabaseAdmin.from("cuentas_ig").update(campos).eq("id", fila.id);
+    if (!error) return;
+    if (!sinTablaIg(error.message)) {
+      console.error("No se pudo guardar el token IG renovado:", error.message);
+      return;
+    }
+  }
+  const prev = await supabaseAdmin.from("connections").select("data").eq("network", "instagram").maybeSingle();
+  await supabaseAdmin.from("connections").upsert({
+    network: "instagram",
+    data: {
+      ...((prev.data?.data as Record<string, unknown>) || {}),
+      ig_user_id: fila.ig_user_id,
+      username: fila.username,
+      account_type: fila.account_type,
+      ...campos,
+      token_invalido_en: null,
+    },
+    updated_at: new Date().toISOString(),
+  });
+}
+
 /** Cuenta IG conectada en la web. Renueva el token automáticamente si está cerca de vencer. */
 export async function cuentaIgActiva(): Promise<{ cuenta: IgCuenta | null; error?: string }> {
-  const { data, error } = await supabaseAdmin
-    .from("cuentas_ig")
-    .select("id,ig_user_id,username,account_type,token_encriptado,token_expira_en")
-    .is("token_invalido_en", null)
-    .order("actualizado_en", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (error) {
-    return { cuenta: null, error: /cuentas_ig/i.test(error.message)
-      ? "Falta correr supabase/PEGAR-AHORA.sql en la Supabase de la web (tabla cuentas_ig)."
-      : error.message };
-  }
-  if (!data?.token_encriptado || !esId(data?.ig_user_id)) {
+  const { fila, error } = await leerCuentaIg();
+  if (error) return { cuenta: null, error };
+  if (!fila?.token_encriptado || !esId(fila.ig_user_id)) {
     return { cuenta: null, error: "Conecta tu cuenta de Instagram en /autopiloto" };
   }
   let token: string;
   try {
-    token = desencriptar(String(data.token_encriptado));
+    token = desencriptar(fila.token_encriptado);
   } catch {
     return { cuenta: null, error: "No pude leer el token de Instagram (revisa ENCRYPTION_KEY en Vercel)" };
   }
-  const expira = data.token_expira_en ? Date.parse(String(data.token_expira_en)) : 0;
+  const expira = fila.token_expira_en ? Date.parse(fila.token_expira_en) : 0;
   if (expira && expira - Date.now() < 7 * 86_400_000) {
     try {
       const r = await renovarTokenIg(token);
       token = r.token;
-      const { error: upErr } = await supabaseAdmin.from("cuentas_ig").update({
-        token_encriptado: encriptar(token),
-        token_expira_en: r.expiresAt,
-        actualizado_en: new Date().toISOString(),
-      }).eq("id", data.id);
-      if (upErr) console.error("No se pudo guardar el token IG renovado:", upErr.message);
+      await actualizarTokenIg(fila, token, r.expiresAt);
     } catch (e: any) {
       return { cuenta: null, error: `El token de Instagram venció y no se pudo renovar: ${String(e?.message || e).slice(0, 160)}. Reconecta en /autopiloto.` };
     }
   }
   return {
     cuenta: {
-      igId: String(data.ig_user_id),
+      igId: fila.ig_user_id,
       token,
-      username: String(data.username || ""),
-      accountType: data.account_type ? String(data.account_type) : undefined,
+      username: fila.username,
+      accountType: fila.account_type || undefined,
     },
   };
 }
